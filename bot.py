@@ -20,22 +20,30 @@ logger = logging.getLogger(__name__)
 # Отключаем предупреждение о сертификате Минцифры
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Загружаем настройки
-try:
-    from config import MAX_API_TOKEN, CHAT_ID
-except ImportError:
-    MAX_API_TOKEN = os.getenv("MAX_API_TOKEN", "YOUR_TOKEN_HERE")
-    CHAT_ID = os.getenv("CHAT_ID", "-81561236299954")
+# ⬇️ КРИТИЧЕСКИ ВАЖНО: Сначала читаем из переменных окружения (Render),
+# потом из config.py (для локального запуска)
+MAX_API_TOKEN = os.getenv("MAX_API_TOKEN")
+CHAT_ID = os.getenv("CHAT_ID", "-81561236299954")
+
+if not MAX_API_TOKEN:
+    logger.warning("[INIT] Токен не найден в переменных окружения, пытаюсь загрузить из config.py")
+    try:
+        from config import MAX_API_TOKEN, CHAT_ID
+    except ImportError:
+        logger.error("[INIT] КРИТИЧЕСКАЯ ОШИБКА: MAX_API_TOKEN не найден нигде!")
+        MAX_API_TOKEN = "INVALID_TOKEN"
+
+logger.info(f"[INIT] Загружен токен: {MAX_API_TOKEN[:10]}...{MAX_API_TOKEN[-10:]}")
+logger.info(f"[INIT] CHAT_ID: {CHAT_ID}")
 
 app = Flask(__name__)
 
-# ⬇️ КРИТИЧЕСКИ ВАЖНО: Инициализируем базу СРАЗУ при импорте модуля
-# Это гарантирует, что таблицы будут созданы на Render (gunicorn)
+# Инициализируем базу СРАЗУ при импорте (для Render/gunicorn)
 logger.info("[INIT] Инициализация базы данных...")
 init_db()
 logger.info("[INIT] База данных готова!")
 
-# ⬇️ Запускаем планировщик (зарплаты и т.д.) тоже сразу
+# Запускаем планировщик
 logger.info("[INIT] Запуск планировщика...")
 start_scheduler(lambda chat_id, text: api_send(chat_id, text))
 logger.info("[INIT] Планировщик запущен!")
@@ -68,7 +76,6 @@ def webhook():
     update_type = data.get("update_type")
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
-    logger.info(f"[WEBHOOK] Полные данные: {data}")
 
     if update_type in ["message_created", "bot_started"]:
         message = data.get("message", {})
@@ -127,6 +134,5 @@ def webhook():
     return jsonify({"ok": True})
 
 
-# Этот блок нужен только для локального запуска (python bot.py)
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
