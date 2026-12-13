@@ -120,7 +120,8 @@ def get_conn():
 def get_user(user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users WHERE user_id=%s", (user_id,))
+            # ⬇️ КРИТИЧЕСКИ ВАЖНО: Преобразуем user_id в строку
+            cur.execute("SELECT * FROM users WHERE user_id=%s", (str(user_id),))
             return cur.fetchone()
 
 
@@ -129,44 +130,44 @@ def ensure_user(user_id, username=None):
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO users (user_id, username) VALUES (%s, %s) ON CONFLICT (user_id) DO NOTHING",
-                (user_id, username)
+                (str(user_id), username)
             )
 
 
 def add_balance(user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET balance = balance + %s WHERE user_id=%s", (amount, user_id))
+            cur.execute("UPDATE users SET balance = balance + %s WHERE user_id=%s", (amount, str(user_id)))
 
 
 def spend(user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET balance = balance - %s WHERE user_id=%s AND balance >= %s",
-                        (amount, user_id, amount))
+                        (amount, str(user_id), amount))
             return cur.rowcount > 0
 
 
 def add_xp(user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET xp = xp + %s WHERE user_id=%s", (amount, user_id))
+            cur.execute("UPDATE users SET xp = xp + %s WHERE user_id=%s", (amount, str(user_id)))
 
 
 def set_role(user_id, role):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET rank=%s, rank_since=CURRENT_TIMESTAMP WHERE user_id=%s", (role, user_id))
+            cur.execute("UPDATE users SET rank=%s, rank_since=CURRENT_TIMESTAMP WHERE user_id=%s", (role, str(user_id)))
 
 
 def add_permission(user_id, perm):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT permissions FROM users WHERE user_id=%s", (user_id,))
+            cur.execute("SELECT permissions FROM users WHERE user_id=%s", (str(user_id),))
             row = cur.fetchone()
             perms = set((row["permissions"] or "").split(",")) - {""}
             perms.add(perm)
-            cur.execute("UPDATE users SET permissions=%s WHERE user_id=%s", (",".join(perms), user_id))
+            cur.execute("UPDATE users SET permissions=%s WHERE user_id=%s", (",".join(perms), str(user_id)))
 
 
 def count_members():
@@ -200,4 +201,4 @@ def get_all_users():
 def save_message(user_id, text):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("INSERT INTO messages (user_id, text) VALUES (%s, %s)", (user_id, text))
+            cur.execute("INSERT INTO messages (user_id, text) VALUES (%s, %s)", (str(user_id), text))
