@@ -84,10 +84,10 @@ class AntiFarm:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT COUNT(*) FROM messages 
+                    SELECT COUNT(*) AS count FROM messages 
                     WHERE user_id=%s AND created_at > NOW() - INTERVAL '10 minutes'
                 """, (str(user_id),))
-                recent_count = cur.fetchone()[0]
+                recent_count = cur.fetchone()["count"]
 
         base_xp = 1
         decay = ANTIFARM["message_decay"] ** (recent_count // 10)
@@ -130,10 +130,10 @@ class AntiFarm:
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT COUNT(*) FROM rep_log 
+                    SELECT COUNT(*) AS count FROM rep_log 
                     WHERE (user_id=%s AND reason LIKE %s)
                        OR (user_id=%s AND reason LIKE %s)
                     AND created_at > NOW() - INTERVAL '7 days'
                 """, (str(user1), f"from_{user2}%", str(user2), f"from_{user1}%"))
-                count = cur.fetchone()[0]
+                count = cur.fetchone()["count"]
                 return count < ANTIFARM["alt_detection"]["mutual_like_threshold"]
