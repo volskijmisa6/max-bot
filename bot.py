@@ -85,7 +85,6 @@ def webhook():
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
 
-    # ⬇️ ПРАВИЛЬНАЯ обработка нажатия на кнопку в MAX API
     if update_type == "message_callback":
         callback = data.get("callback", {})
         callback_data = callback.get("payload", "")
@@ -145,7 +144,8 @@ def webhook():
         elif text.startswith("/progress"):
             reply = cmd_progress(user_id)
         else:
-            reply = on_message(user_id, text, fingerprint)
+            # ⬇️ Передаём api_send и chat_id в on_message для оповещений
+            reply = on_message(user_id, text, fingerprint, api_send_func=api_send, chat_id=chat_id)
 
         if reply:
             if isinstance(reply, dict):
@@ -153,7 +153,7 @@ def webhook():
             else:
                 api_send(chat_id, reply, user_id=user_id)
         else:
-            logger.warning("[WEBHOOK] Команда не вернула ответ")
+            logger.info("[WEBHOOK] Сообщение обработано (без текстового ответа)")
 
     elif update_type == "chat_member_added":
         message = data.get("message", {})

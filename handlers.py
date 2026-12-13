@@ -3,6 +3,7 @@ from database import get_user, ensure_user, add_balance, spend, add_xp, set_role
 from economy import try_promote, buy_specialization
 from achievements import check_achievements, ACHIEVEMENTS
 from antifarm import AntiFarm
+from profanity import check_profanity, get_penalty
 from config import RANKS, SPECIALIZATIONS, RANK_ORDER
 from datetime import datetime
 
@@ -13,7 +14,13 @@ def cmd_start(user_id, username):
     ensure_user(user_id, username)
     user = get_user(user_id)
     rank_name = RANKS[user["rank"]]["name"]
-    text = f"""👋 **Привет, {username}!**\n\n💰 Баланс: **{user['balance']}** монет\n⭐ XP: **{user['xp']}**\n🏅 Ранг: **{rank_name}**\n\nВыбери действие:"""
+    text = f"""👋 **Привет, {username}!**
+
+💰 Баланс: **{user['balance']}** монет
+⭐ XP: **{user['xp']}**
+🏅 Ранг: **{rank_name}**
+
+Выбери действие:"""
     buttons = [
         [{"type": "callback", "text": "🛍 Магазин", "payload": "shop"}],
         [{"type": "callback", "text": "📈 Повысить ранг", "payload": "promote"}],
@@ -26,7 +33,11 @@ def cmd_start(user_id, username):
 def cmd_shop(user_id):
     user = get_user(user_id)
     user_rank_index = RANK_ORDER.index(user["rank"])
-    text = f"""🛍 **Магазин специализаций**\n\n💰 Твой баланс: **{user['balance']}** монет\n\nВыбери специализацию:"""
+    text = f"""🛍 **Магазин специализаций**
+
+💰 Твой баланс: **{user['balance']}** монет
+
+Выбери специализацию:"""
     buttons = []
     for spec_id, spec in SPECIALIZATIONS.items():
         min_rank_index = RANK_ORDER.index(spec["min_rank"])
@@ -65,21 +76,74 @@ def cmd_progress(user_id):
         next_rank = RANK_ORDER[current_index + 1]
         next_req = RANKS[next_rank]
         days_in_chat = (datetime.now() - parse_datetime(user["joined_at"])).days
-        text = f"""📊 **Твой прогресс**\n\n🏅 Текущий ранг: **{rank_name}**\n⭐ XP: **{user['xp']}** / {next_req['xp']}\n📅 Дней в чате: {days_in_chat} / {next_req['days']}\n🤝 Приглашений: **{user['invites_total']}** / {next_req['invites']}\n⭐ Репутация: **{user['reputation']}** / {next_req['rep']}\n\nДо ранга **{next_req['name']}** осталось немного! 🚀"""
+        text = f"""📊 **Твой прогресс**
+
+🏅 Текущий ранг: **{rank_name}**
+⭐ XP: **{user['xp']}** / {next_req['xp']}
+📅 Дней в чате: {days_in_chat} / {next_req['days']}
+🤝 Приглашений: **{user['invites_total']}** / {next_req['invites']}
+⭐ Репутация: **{user['reputation']}** / {next_req['rep']}
+
+До ранга **{next_req['name']}** осталось немного! 🚀"""
     else:
-        text = f"""📊 **Твой прогресс**\n\n🏅 Текущий ранг: **{rank_name}**\n🎉 Ты достиг максимального ранга! Поздравляю! 👑"""
+        text = f"""📊 **Твой прогресс**
+
+🏅 Текущий ранг: **{rank_name}**
+🎉 Ты достиг максимального ранга! Поздравляю! 👑"""
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
-def on_message(user_id, text, fingerprint=None):
+def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None):
+    """Обработка обычного сообщения с проверкой мата и оповещениями о достижениях."""
     ensure_user(user_id)
     save_message(user_id, text)
+
     if fingerprint:
         antifarm.record_fingerprint(user_id, fingerprint)
+
+    # ⬇️ НОВОЕ: Проверка на мат
+    has_profanity, severity = check_profanity(text)
+    if has_profanity:
+        penalty = get_penalty(severity)
+        # Штрафуем пользователя
+        add_balance(user_id, -penalty["coins_penalty"])
+        add_xp(user_id, -penalty["xp_penalty"])
+
+        # Обновляем репутацию (нужно добавить функцию в database.py, но пока просто логируем)
+        warning_text = f"""{penalty['message']}
+
+💸 Штраф: **-{penalty['coins_penalty']}** монет
+⭐ Потеряно XP: **-{penalty['xp_penalty']}**
+
+Будь вежливее в следующих сообщениях! 🙏"""
+
+        if api_send_func and chat_id:
+            api_send_func(chat_id, warning_text, user_id=user_id)
+
+        return None  # Не начисляем XP за сообщение с матом
+
+    # Начисление XP (только если нет мата)
     xp, status = antifarm.get_message_xp(user_id, text)
     if xp > 0:
         add_xp(user_id, xp)
-    check_achievements(user_id)
+
+    # ⬇️ НОВОЕ: Проверка достижений с оповещениями
+    new_achs = check_achievements(user_id)
+    if new_achs and api_send_func and chat_id:
+        for ach in new_achs:
+            achievement_text = f"""🏆 **Новое достижение!**
+
+{ach['icon']} **{ach['name']}**
+_{ach['desc']}_
+
+💰 Награда: **+{ach['reward']['coins']}** монет
+⭐ XP: **+{ach['reward']['xp']}**"""
+
+            if ach['reward'].get('title'):
+                achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
+
+            api_send_func(chat_id, achievement_text, user_id=user_id)
+
     return None
 
 
@@ -114,11 +178,22 @@ def show_spec_info(user_id, spec_id):
     has_spec = spec_id in (user["specializations"] or "").split(",")
 
     if has_spec:
-        text = f"""{spec['icon']} **{spec['name']}**\n\n{spec['description']}\n\n✅ У тебя уже есть эта специализация!"""
+        text = f"""{spec['icon']} **{spec['name']}**
+
+{spec['description']}
+
+✅ У тебя уже есть эта специализация!"""
         buttons = [[{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}]]
     else:
         can_buy = user_rank_index >= min_rank_index and user["balance"] >= spec["price"]
-        text = f"""{spec['icon']} **{spec['name']}**\n\n{spec['description']}\n\n💰 Цена: **{spec['price']}** монет\n🏅 Требуемый ранг: **{RANKS[spec['min_rank']]['name']}**\n\n💰 Твой баланс: **{user['balance']}** монет"""
+        text = f"""{spec['icon']} **{spec['name']}**
+
+{spec['description']}
+
+💰 Цена: **{spec['price']}** монет
+🏅 Требуемый ранг: **{RANKS[spec['min_rank']]['name']}**
+
+💰 Твой баланс: **{user['balance']}** монет"""
         if can_buy:
             buttons = [
                 [{"type": "callback", "text": f"✅ Купить за {spec['price']} монет", "payload": f"buy_{spec_id}"}],

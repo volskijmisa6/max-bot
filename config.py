@@ -33,14 +33,14 @@ RANK_LIMITS = {
     "head_admin": (0.00, 1),
 }
 
-# Специализации с подробными описаниями
+# Специализации с описаниями
 SPECIALIZATIONS = {
     "judge": {
         "name": "Судья",
         "price": 400,
         "min_rank": "jr_mod",
         "perm": "mute",
-        "description": "Имеет право выдавать муты (запрет на отправку сообщений) нарушителям на срок до 24 часов. Помогает модераторам поддерживать порядок в чате.",
+        "description": "Имеет право выдавать муты нарушителям на срок до 24 часов. Помогает модераторам поддерживать порядок.",
         "icon": "⚖️"
     },
     "recruiter": {
@@ -48,7 +48,7 @@ SPECIALIZATIONS = {
         "price": 300,
         "min_rank": "activist",
         "perm": "invite_bonus",
-        "description": "Получает двойную награду (100 XP вместо 50) за каждого приглашённого друга. Идеально для тех, кто любит расширять сообщество.",
+        "description": "Получает двойную награду (100 XP вместо 50) за каждого приглашённого друга.",
         "icon": "🤝"
     },
     "eventer": {
@@ -56,7 +56,7 @@ SPECIALIZATIONS = {
         "price": 500,
         "min_rank": "mod",
         "perm": "events",
-        "description": "Может создавать и проводить официальные мероприятия в чате (викторины, конкурсы, турниры). Участники получают бонусный XP за участие.",
+        "description": "Может создавать и проводить официальные мероприятия в чате (викторины, конкурсы).",
         "icon": "🎉"
     },
     "treasurer": {
@@ -64,7 +64,7 @@ SPECIALIZATIONS = {
         "price": 700,
         "min_rank": "sr_mod",
         "perm": "finance",
-        "description": "Имеет доступ к финансовым операциям: может выдавать награды за активность, распределять бюджет на мероприятия и контролировать экономику чата.",
+        "description": "Имеет доступ к финансовым операциям: может выдавать награды за активность.",
         "icon": "💰"
     },
 }
@@ -86,6 +86,13 @@ REP_PENALTIES = {
     "inactive_7d":  -2,
 }
 
+# ⬇️ НОВОЕ: Штрафы за мат
+PROFANITY_SETTINGS = {
+    "light":  {"rep_penalty": -3,  "coins_penalty": 10,  "xp_penalty": 5,   "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"},
+    "medium": {"rep_penalty": -7,  "coins_penalty": 30,  "xp_penalty": 15,  "message": "🚫 Среднее нарушение. Следи за языком!"},
+    "heavy":  {"rep_penalty": -15, "coins_penalty": 70,  "xp_penalty": 30,  "message": "❌ Серьёзное нарушение! Мат в чате запрещён."},
+}
+
 # Анти-фарм
 ANTIFARM = {
     "daily_xp_cap": 200,
@@ -102,6 +109,6 @@ ANTIFARM = {
 }
 
 # MAX API
-MAX_API_TOKEN = "f9LHodD0cOL3mY3FIyDYLUI6SQi8Hxs7oxqfKBzt7--2xslNqHG1mMpaZEw_80anx7FlpgRnhdRBYlh1UJu_"
+MAX_API_TOKEN = "YOUR_TOKEN_HERE"
 MAX_WEBHOOK_URL = "https://yourdomain.com/webhook"
 CHAT_ID = "-81561236299954"
