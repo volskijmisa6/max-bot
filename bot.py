@@ -20,8 +20,7 @@ logger = logging.getLogger(__name__)
 # Отключаем предупреждение о сертификате Минцифры
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# ⬇️ КРИТИЧЕСКИ ВАЖНО: Сначала читаем из переменных окружения (Render),
-# потом из config.py (для локального запуска)
+# Загружаем настройки
 MAX_API_TOKEN = os.getenv("MAX_API_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID", "-81561236299954")
 
@@ -45,26 +44,32 @@ logger.info("[INIT] База данных готова!")
 
 # Запускаем планировщик
 logger.info("[INIT] Запуск планировщика...")
-start_scheduler(lambda chat_id, text: api_send(chat_id, text))
+start_scheduler(lambda chat_id, text, user_id=None: api_send(chat_id, text, user_id))
 logger.info("[INIT] Планировщик запущен!")
 
 
-def api_send(chat_id, text):
+def api_send(chat_id, text, user_id=None):
     """Реальная отправка сообщения в MAX."""
     api_url = "https://platform-api2.max.ru/messages"
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
     }
+
+    # КРИТИЧЕСКИ ВАЖНО: MAX API требует ID в виде СТРОКИ (str), а не числа (int)
     payload = {
-        "chat_id": chat_id,
+        "chat_id": str(chat_id),
         "text": text
     }
 
+    # Для личных сообщений (dialog) дополнительно указываем user_id для надежности
+    if user_id:
+        payload["user_id"] = str(user_id)
+
     try:
-        logger.info(f"[API SEND] Отправляю в чат {chat_id}: {text[:50]}...")
+        logger.info(f"[API SEND] Отправляю в chat_id={chat_id}, user_id={user_id}: {text[:50]}...")
         response = requests.post(api_url, json=payload, headers=headers, timeout=10, verify=False)
-        logger.info(f"[API SEND] Статус: {response.status_code}, Ответ: {response.text[:100]}")
+        logger.info(f"[API SEND] Статус: {response.status_code}, Ответ: {response.text[:150]}")
     except Exception as e:
         logger.error(f"[API SEND] Ошибка: {e}")
 
@@ -72,7 +77,6 @@ def api_send(chat_id, text):
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json(force=True)
-
     update_type = data.get("update_type")
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
@@ -112,7 +116,8 @@ def webhook():
 
         if reply and chat_id:
             logger.info(f"[WEBHOOK] Отвечаю пользователю: {reply[:50]}...")
-            api_send(chat_id, reply)
+            # Передаем и chat_id, и user_id в функцию отправки
+            api_send(chat_id, reply, user_id=user_id)
         else:
             logger.warning("[WEBHOOK] Команда не вернула ответ или chat_id отсутствует")
 
@@ -127,7 +132,7 @@ def webhook():
 
         if inviter and new_id and chat_id:
             msg = on_invite(inviter, new_id, fingerprint)
-            api_send(chat_id, msg)
+            api_send(chat_id, msg, user_id=new_id)
     else:
         logger.warning(f"[WEBHOOK] Неизвестное событие: {update_type}")
 
