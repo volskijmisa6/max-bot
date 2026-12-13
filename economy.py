@@ -1,108 +1,78 @@
-from database import get_user, count_members, count_rank, get_all_by_rank, add_balance, spend, set_role, add_permission
-from config import RANKS, RANK_ORDER, RANK_LIMITS, SPECIALIZATIONS, ECONOMY
-from datetime import datetime, timedelta
-
-
-def can_promote_to(rank):
-    """Проверяет, есть ли места для должности."""
-    total = count_members()
-    current = count_rank(rank)
-    if rank in RANK_LIMITS:
-        ratio, minimum = RANK_LIMITS[rank]
-        limit = max(minimum, int(total * ratio))
-        return current < limit
-    return True
-
-
-def reward_invite(inviter_id, invitee_id):
-    """Начисляет награду за приглашённого."""
-    user = get_user(inviter_id)
-    if not user:
-        return 0
-    amount = 50
-    add_balance(inviter_id, amount)
-    with get_conn() as conn:
-        conn.execute("UPDATE users SET invites_total = invites_total + 1 WHERE user_id=?", (inviter_id,))
-    return amount
-
-
-def buy_item(user_id, item_key):
-    """Покупка в магазине."""
-    if item_key not in SPECIALIZATIONS:
-        return False, "❌ Такого товара нет"
-    item = SPECIALIZATIONS[item_key]
-    user = get_user(user_id)
-    if not user:
-        return False, "❌ Вы не зарегистрированы"
-    if user["balance"] < item["price"]:
-        need = item["price"] - user["balance"]
-        return False, f"❌ Не хватает {need} монет"
-
-    if RANK_ORDER.index(user["rank"]) < RANK_ORDER.index(item["min_rank"]):
-        return False, f"⚠️ Нужен ранг {RANKS[item['min_rank']]['name']} или выше"
-
-    if not spend(user_id, item["price"]):
-        return False, "❌ Ошибка списания"
-
-    add_permission(user_id, item["perm"])
-    return True, f"✅ Вы получили специализацию: {item['name']}"
-
-
-def pay_salaries():
-    """Ежедневная выплата зарплат."""
-    paid = []
-    for rank, salary_key in [(r, f"salary_{r}") for r in RANK_ORDER]:
-        amount = ECONOMY.get(salary_key, 0)
-        if amount > 0:
-            for row in get_all_by_rank(rank):
-                add_balance(row["user_id"], amount)
-                paid.append((row["user_id"], amount))
-    return paid
-
-
-def next_rank(current):
-    idx = RANK_ORDER.index(current)
-    return RANK_ORDER[idx + 1] if idx + 1 < len(RANK_ORDER) else None
+from database import get_user, add_balance, spend, set_role, add_permission, parse_datetime
+from config import RANKS, SPECIALIZATIONS, RANK_ORDER, ECONOMY
+from datetime import datetime
 
 
 def can_promote(user):
-    """Проверяет, можно ли повысить пользователя."""
-    nxt = next_rank(user["rank"])
-    if not nxt:
-        return False, "Вы уже на вершине"
-    req = RANKS[nxt]
+    """Проверяет, может ли пользователь повыситься."""
+    current_rank = user["rank"]
+    current_index = RANK_ORDER.index(current_rank)
+
+    if current_index >= len(RANK_ORDER) - 1:
+        return False, "Ты уже достиг максимального ранга!"
+
+    next_rank = RANK_ORDER[current_index + 1]
+    req = RANKS[next_rank]
+
     now = datetime.now()
-    days_in_rank = (now - datetime.fromisoformat(user["rank_since"])).days
+    days_in_rank = (now - parse_datetime(user["rank_since"])).days
+    days_in_chat = (now - parse_datetime(user["joined_at"])).days
 
-    if days_in_rank < req["days"]:
-        return False, f"Нужно ещё {req['days'] - days_in_rank} дн. в текущем ранге"
+    if days_in_chat < req["days"]:
+        return False, f"Нужно провести в чате минимум {req['days']} дней (сейчас: {days_in_chat})"
+
     if user["xp"] < req["xp"]:
-        return False, f"Не хватает XP: {user['xp']}/{req['xp']}"
+        return False, f"Нужно {req['xp']} XP (сейчас: {user['xp']})"
+
     if user["invites_total"] < req["invites"]:
-        return False, f"Мало приглашений: {user['invites_total']}/{req['invites']}"
+        return False, f"Нужно пригласить {req['invites']} человек (сейчас: {user['invites_total']})"
+
     if user["reputation"] < req["rep"]:
-        return False, f"Низкая репутация: {user['reputation']}/{req['rep']}"
+        return False, f"Нужна репутация {req['rep']} (сейчас: {user['reputation']})"
 
-    if nxt in RANK_LIMITS:
-        if not can_promote_to(nxt):
-            return False, f"Лимит ранга '{RANKS[nxt]['name']}' исчерпан"
-
-    if req["vote"]:
-        return False, "NEED_VOTE"
-
-    return True, "OK"
+    return True, next_rank
 
 
 def try_promote(user_id):
+    """Пытается повысить ранг пользователя."""
     user = get_user(user_id)
-    can, reason = can_promote(user)
+    can, result = can_promote(user)
+
     if can:
-        nxt = next_rank(user["rank"])
-        set_role(user_id, nxt)
-        return f"🎖 Повышение до **{RANKS[nxt]['name']}**!"
-    if reason == "NEED_VOTE":
-        return f"🗳 Требуется голосование за повышение до {RANKS[next_rank(user['rank'])]['name']}"
-    return f"⚠️ {reason}"
+        set_role(user_id, result)
+        rank_name = RANKS[result]["name"]
+        return f"🎉 Поздравляю! Ты повышен до ранга **{rank_name}**!"
+    else:
+        return f"❌ {result}"
 
 
-from database import get_conn
+def buy_specialization(user_id, spec_id):
+    """Покупка специализации."""
+    if spec_id not in SPECIALIZATIONS:
+        return "❌ Специализация не найдена"
+
+    spec = SPECIALIZATIONS[spec_id]
+    user = get_user(user_id)
+
+    # Проверка наличия
+    if spec_id in (user["specializations"] or "").split(","):
+        return "❌ У тебя уже есть эта специализация"
+
+    # Проверка ранга
+    user_rank_index = RANK_ORDER.index(user["rank"])
+    min_rank_index = RANK_ORDER.index(spec["min_rank"])
+
+    if user_rank_index < min_rank_index:
+        return f"❌ Нужен ранг **{RANKS[spec['min_rank']]['name']}** или выше"
+
+    # Покупка
+    if spend(user_id, spec["price"]):
+        add_permission(user_id, spec["perm"])
+        return f"✅ Ты купил специализацию **{spec['name']}** за {spec['price']} монет!"
+    else:
+        return "❌ Недостаточно монет"
+
+
+def get_salary(rank):
+    """Возвращает зарплату для ранга."""
+    return ECONOMY.get(f"salary_{rank}", 0)

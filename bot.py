@@ -5,11 +5,11 @@ import requests
 import urllib3
 from flask import Flask, request, jsonify
 
-from handlers import cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements, cmd_progress, on_message, on_invite
+from handlers import cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements, cmd_progress, on_message, on_invite, \
+    handle_callback
 from scheduler import start_scheduler
 from database import init_db
 
-# Настройка логирования
 logging.basicConfig(
     level=logging.INFO,
     format='[%(asctime)s] %(levelname)s: %(message)s',
@@ -17,10 +17,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Отключаем предупреждение о сертификате Минцифры
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-# Загружаем настройки
 MAX_API_TOKEN = os.getenv("MAX_API_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID", "-81561236299954")
 
@@ -37,26 +35,23 @@ logger.info(f"[INIT] CHAT_ID: {CHAT_ID}")
 
 app = Flask(__name__)
 
-# Инициализируем базу СРАЗУ при импорте (для Render/gunicorn)
 logger.info("[INIT] Инициализация базы данных...")
 init_db()
 logger.info("[INIT] База данных готова!")
 
-# Запускаем планировщик
 logger.info("[INIT] Запуск планировщика...")
 start_scheduler(lambda chat_id, text, user_id=None: api_send(chat_id, text, user_id))
 logger.info("[INIT] Планировщик запущен!")
 
 
-def api_send(chat_id, text, user_id=None):
-    """Реальная отправка сообщения в MAX API."""
+def api_send(chat_id, text, user_id=None, buttons=None):
+    """Отправка сообщения в MAX API с поддержкой inline-кнопок."""
     api_url = "https://platform-api2.max.ru/messages"
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
     }
 
-    # ⚠️ КРИТИЧЕСКИ ВАЖНО: В MAX API user_id или chat_id передаются в URL как query-параметры!
     params = {}
     if user_id:
         params["user_id"] = str(user_id)
@@ -67,9 +62,17 @@ def api_send(chat_id, text, user_id=None):
         "text": text
     }
 
+    # Добавляем кнопки, если они есть
+    if buttons:
+        payload["attachments"] = [{
+            "type": "inline_keyboard",
+            "payload": {
+                "buttons": buttons
+            }
+        }]
+
     try:
         logger.info(f"[API SEND] Отправляю: params={params}, text={text[:50]}...")
-        # Передаем params в URL, а json в тело запроса
         response = requests.post(api_url, params=params, json=payload, headers=headers, timeout=10, verify=False)
         logger.info(f"[API SEND] Статус: {response.status_code}, Ответ: {response.text[:150]}")
     except Exception as e:
@@ -83,6 +86,20 @@ def webhook():
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
 
+    # Обработка нажатия на кнопку (callback_query)
+    if update_type == "callback_query":
+        callback = data.get("callback_query", {})
+        callback_data = callback.get("payload", "")
+        user_id = callback.get("from", {}).get("user_id")
+        chat_id = callback.get("message", {}).get("recipient", {}).get("chat_id")
+
+        if user_id and callback_data:
+            logger.info(f"[CALLBACK] Пользователь {user_id} нажал: {callback_data}")
+            reply = handle_callback(user_id, callback_data)
+            if reply and chat_id:
+                api_send(chat_id, reply, user_id=user_id)
+        return jsonify({"ok": True})
+
     if update_type in ["message_created", "bot_started"]:
         message = data.get("message", {})
         body = message.get("body", {})
@@ -95,7 +112,6 @@ def webhook():
         username = sender.get("name", "Пользователь")
         fingerprint = data.get("fingerprint")
 
-        # ⚠️ ИГНОРИРУЕМ события без user_id (например, системные bot_started), чтобы не было краша
         if not user_id:
             logger.warning("[WEBHOOK] Пропуск события без user_id")
             return jsonify({"ok": True})
@@ -122,9 +138,11 @@ def webhook():
             reply = on_message(user_id, text, fingerprint)
 
         if reply:
-            logger.info(f"[WEBHOOK] Отвечаю пользователю: {reply[:50]}...")
-            # Передаем user_id отправителя, чтобы бот ответил именно ему в личные сообщения
-            api_send(chat_id, reply, user_id=user_id)
+            # Проверяем, есть ли кнопки в ответе
+            if isinstance(reply, dict):
+                api_send(chat_id, reply["text"], user_id=user_id, buttons=reply.get("buttons"))
+            else:
+                api_send(chat_id, reply, user_id=user_id)
         else:
             logger.warning("[WEBHOOK] Команда не вернула ответ")
 
