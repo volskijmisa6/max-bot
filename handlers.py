@@ -51,7 +51,6 @@ def cmd_shop(user_id):
 
 
 def cmd_buy(user_id, item):
-    # ⬇️ Защита: игнорируем попытки купить для другого пользователя
     return buy_specialization(user_id, item)
 
 
@@ -101,7 +100,6 @@ def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None
     if fingerprint:
         antifarm.record_fingerprint(user_id, fingerprint)
 
-    # Проверка на мат
     has_profanity, severity = check_profanity(text)
     if has_profanity:
         penalty = get_penalty(severity)
@@ -117,15 +115,12 @@ def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None
 
         if api_send_func and chat_id:
             api_send_func(chat_id, warning_text)
-
         return None
 
-    # Начисление XP
     xp, status = antifarm.get_message_xp(user_id, text)
     if xp > 0:
         add_xp(user_id, xp)
 
-    # Проверка достижений
     new_achs = check_achievements(user_id)
     if new_achs and api_send_func and chat_id:
         for ach in new_achs:
@@ -136,37 +131,48 @@ _{ach['desc']}_
 
 💰 Награда: **+{ach['reward']['coins']}** монет
 ⭐ XP: **+{ach['reward']['xp']}**"""
-
             if ach['reward'].get('title'):
                 achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
-
             api_send_func(chat_id, achievement_text)
 
     return None
 
 
 def on_invite(inviter_id, new_id, fingerprint=None, api_send_func=None, chat_id=None):
-    """⬇️ ИСПРАВЛЕНО: Теперь записывает приглашение в БД и обновляет счётчик"""
-    ensure_user(new_id)
+    """ИСПРАВЛЕНО: Гарантированная запись приглашения и выдача достижения"""
+    ensure_user(str(new_id))
+    ensure_user(str(inviter_id))
 
-    # Записываем приглашение в таблицу invites
     with get_conn() as conn:
         with conn.cursor() as cur:
+            # Проверяем, не награждали ли уже за этого пользователя (защита от повторных добавлений)
+            cur.execute("SELECT rewarded FROM invites WHERE inviter_id=%s AND invitee_id=%s",
+                        (str(inviter_id), str(new_id)))
+            if cur.fetchone():
+                logger.info(f"[INVITE] Приглашение {new_id} пользователем {inviter_id} уже учтено ранее.")
+                return None
+
+            # Записываем новое приглашение
             cur.execute(
-                "INSERT INTO invites (inviter_id, invitee_id) VALUES (%s, %s)",
+                "INSERT INTO invites (inviter_id, invitee_id, rewarded) VALUES (%s, %s, 1)",
                 (str(inviter_id), str(new_id))
             )
-            # Обновляем счётчик приглашений у пригласившего
+            # Обновляем счётчик
             cur.execute(
                 "UPDATE users SET invites_total = invites_total + 1 WHERE user_id = %s",
                 (str(inviter_id),)
             )
 
-    # Начисляем XP за приглашение
-    add_xp(inviter_id, 50)
+    # Начисляем XP
+    add_xp(str(inviter_id), 50)
 
-    # Проверяем достижения для пригласившего
-    new_achs = check_achievements(inviter_id)
+    # ПРОВЕРЯЕМ ДОСТИЖЕНИЯ ПРИГЛАШАЮЩЕГО
+    new_achs = check_achievements(str(inviter_id))
+
+    # Формируем сообщение о новом участнике
+    response_text = f"🎉 Добро пожаловать, новый участник! "
+
+    # Если выпало достижение, добавляем его к сообщению
     if new_achs and api_send_func and chat_id:
         for ach in new_achs:
             achievement_text = f"""🏆 **Новое достижение!**
@@ -176,13 +182,15 @@ _{ach['desc']}_
 
 💰 Награда: **+{ach['reward']['coins']}** монет
 ⭐ XP: **+{ach['reward']['xp']}**"""
-
             if ach['reward'].get('title'):
                 achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
 
             api_send_func(chat_id, achievement_text)
+        response_text += "Пригласивший получил достижение и 50 XP! 🚀"
+    else:
+        response_text += "Пригласивший получил 50 XP!"
 
-    return f"🎉 Добро пожаловать, новый участник! Пригласивший получил 50 XP!"
+    return response_text
 
 
 def handle_callback(user_id, callback_data):

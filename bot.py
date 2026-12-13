@@ -52,7 +52,7 @@ def api_send(chat_id, text, user_id=None, buttons=None):
         "Content-Type": "application/json"
     }
 
-    # ⬇️ КРИТИЧЕСКИ ВАЖНО: Отправляем в chat_id (общий чат), а не в user_id (ЛС)
+    # Отправляем строго в chat_id (общий чат), чтобы все видели ответ
     params = {"chat_id": str(chat_id)}
 
     payload = {"text": text}
@@ -78,6 +78,7 @@ def webhook():
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
 
+    # 1. Обработка кнопок
     if update_type == "message_callback":
         callback = data.get("callback", {})
         callback_data = callback.get("payload", "")
@@ -100,6 +101,7 @@ def webhook():
 
         return jsonify({"ok": True})
 
+    # 2. Обработка сообщений
     if update_type in ["message_created", "bot_started"]:
         message = data.get("message", {})
         body = message.get("body", {})
@@ -120,7 +122,7 @@ def webhook():
 
         reply = None
 
-        # ⬇️ Защита: игнорируем команды с чужими user_id
+        # Защита: команды применяются только к тому, кто их написал (user_id из sender)
         if text.startswith("/start"):
             reply = cmd_start(user_id, username)
         elif text.startswith("/shop"):
@@ -144,19 +146,17 @@ def webhook():
             else:
                 api_send(chat_id, reply)
 
+    # 3. ⬇️ ИСПРАВЛЕНО: Правильный разбор события добавления участника
     elif update_type == "user_added":
-        # ⬇️ ИСПРАВЛЕНО: Правильное название события для MAX API
-        message = data.get("message", {})
-        recipient = message.get("recipient", {})
-        chat_id = recipient.get("chat_id")
-
+        # В MAX API это событие не содержит блока "message", данные лежат в корне
+        chat_id = data.get("chat_id")
         inviter_id = data.get("inviter_id")
         new_user = data.get("user", {})
         new_id = new_user.get("user_id")
         fingerprint = data.get("fingerprint")
 
         if inviter_id and new_id and chat_id:
-            logger.info(f"[INVITE] Пользователь {inviter_id} пригласил {new_id}")
+            logger.info(f"[INVITE] Пользователь {inviter_id} пригласил {new_id} в чат {chat_id}")
             msg = on_invite(inviter_id, new_id, fingerprint, api_send_func=api_send, chat_id=chat_id)
             if msg:
                 api_send(chat_id, msg)
