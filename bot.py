@@ -14,7 +14,7 @@ def webhook():
     data = request.get_json(force=True)
     event = data.get("event")
 
-    if event == "message.new":
+    if event == "message_created":
         text = data.get("text", "").strip()
         user_id = data["from"]["id"]
         username = data["from"].get("name")
@@ -39,7 +39,7 @@ def webhook():
         if reply:
             api_send(reply)
 
-    elif event == "chat.member.added":
+    elif event == "chat_member_added":
         inviter = data.get("added_by", {}).get("id")
         new_id = data["member"]["id"]
         fingerprint = data.get("fingerprint")
