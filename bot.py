@@ -3,13 +3,18 @@ import sys
 import logging
 import requests
 import urllib3
+from datetime import datetime
 from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements,
                       cmd_progress, on_message, on_invite, handle_callback,
-                      handle_promotion_vote, finalize_promotion_vote)
+                      handle_promotion_vote, finalize_promotion_vote,
+                      cmd_assign_owner, cmd_transfer_ownership, cmd_admin_panel,
+                      cmd_statistics, cmd_promote_direct, cmd_demote, handle_admin_callback,
+                      ensure_user, save_message, add_xp)
 from scheduler import start_scheduler
-from database import init_db, get_user
+from database import init_db, get_user, get_bot_settings
+from antifarm import AntiFarm
 from config import RANKS
 
 logging.basicConfig(
@@ -41,13 +46,14 @@ logger.info("[INIT] Инициализация базы данных...")
 init_db()
 logger.info("[INIT] База данных готова!")
 
+antifarm = AntiFarm()
+
 logger.info("[INIT] Запуск планировщика...")
 start_scheduler(lambda chat_id, text, user_id=None: api_send(chat_id, text, user_id))
 logger.info("[INIT] Планировщик запущен!")
 
 
 def api_send(chat_id, text, user_id=None, buttons=None):
-    """Отправка сообщения. Если указан user_id — в ЛС, иначе в чат."""
     api_url = "https://platform-api2.max.ru/messages"
     headers = {
         "Authorization": MAX_API_TOKEN,
@@ -78,12 +84,19 @@ def api_send(chat_id, text, user_id=None, buttons=None):
 
 def api_delete(chat_id, message_id):
     api_url = f"https://platform-api2.max.ru/messages/{message_id}"
-    headers = {"Authorization": MAX_API_TOKEN}
+    headers = {
+        "Authorization": MAX_API_TOKEN,
+        "Content-Type": "application/json"
+    }
 
     try:
-        logger.info(f"[API DELETE] Удаляю сообщение {message_id}")
+        logger.info(f"[API DELETE] Удаляю сообщение {message_id} из чата {chat_id}")
         response = requests.delete(api_url, headers=headers, timeout=10, verify=False)
-        logger.info(f"[API DELETE] Статус: {response.status_code}")
+        logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:200]}")
+
+        if response.status_code != 200:
+            logger.error(f"[API DELETE] Ошибка удаления: {response.text}")
+
         return response.status_code == 200
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
@@ -91,7 +104,6 @@ def api_delete(chat_id, message_id):
 
 
 def notify_voters_about_vote(vote_data, api_send_func):
-    """Отправляет уведомления всем модераторам о новом голосовании."""
     vote_id = vote_data["vote_id"]
     target_rank = vote_data["rank_name"]
     candidate = vote_data["candidate"]
@@ -101,12 +113,11 @@ def notify_voters_about_vote(vote_data, api_send_func):
     candidate_name = candidate["username"]
     candidate_id = str(candidate["user_id"])
 
-    hours = int((ends_at - __import__('datetime').datetime.now()).total_seconds() // 3600)
+    hours = int((ends_at - datetime.now()).total_seconds() // 3600)
 
     for voter in voters:
         voter_id = str(voter["user_id"])
 
-        # Не уведомляем самого кандидата
         if voter_id == candidate_id:
             continue
 
@@ -125,7 +136,6 @@ def notify_voters_about_vote(vote_data, api_send_func):
             [{"type": "callback", "text": "❌ Отказать", "payload": f"prom_no_{vote_id}"}]
         ]
 
-        # Отправляем в ЛС каждому модератору
         api_send_func(None, text, user_id=voter_id, buttons=buttons)
 
 
@@ -149,7 +159,6 @@ def webhook():
         if user_id and callback_data:
             logger.info(f"[CALLBACK] Пользователь {user_id} нажал: {callback_data}")
 
-            # ⬇️ Обработка голосования за повышение
             if callback_data.startswith("prom_yes_") or callback_data.startswith("prom_no_"):
                 parts = callback_data.split("_")
                 choice = "yes" if parts[1] == "yes" else "no"
@@ -157,9 +166,18 @@ def webhook():
 
                 reply = handle_promotion_vote(user_id, vote_id, choice, api_send_func=api_send)
 
-                # Отвечаем в ЛС модератору
                 if reply:
                     api_send(None, reply, user_id=user_id)
+
+            elif callback_data.startswith("admin_"):
+                reply = handle_admin_callback(user_id, chat_id, callback_data)
+                if reply:
+                    if isinstance(reply, dict):
+                        api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
+                    else:
+                        buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
+                        api_send(chat_id, reply, buttons=buttons)
+
             else:
                 reply = handle_callback(user_id, callback_data)
                 if reply and chat_id:
@@ -198,16 +216,12 @@ def webhook():
             item = args[1].strip() if len(args) > 1 else ""
             reply = cmd_buy(user_id, item)
         elif text.startswith("/повысить"):
-            # ⬇️ Обработка повышения с возможным голосованием
             result, needs_vote, _ = cmd_promote(user_id)
 
             if needs_vote:
-                # Запускаем голосование
                 notify_voters_about_vote(result, api_send)
-
-                # Отвечаем кандидату в чат
                 rank_name = result["rank_name"]
-                hours = int((result["ends_at"] - __import__('datetime').datetime.now()).total_seconds() // 3600)
+                hours = int((result["ends_at"] - datetime.now()).total_seconds() // 3600)
                 reply = f"""🗳️ **За твоё повышение запущено голосование!**
 
 🏅 Запрашиваемый ранг: **{rank_name}**
@@ -221,9 +235,52 @@ def webhook():
             reply = cmd_achievements(user_id)
         elif text.startswith("/прогресс"):
             reply = cmd_progress(user_id)
+
+        # Команды для владельцев
+        elif text.startswith("/назначить_владельца"):
+            reply = cmd_assign_owner(user_id, chat_id)
+        elif text.startswith("/админ_панель"):
+            reply = cmd_admin_panel(user_id, chat_id)
+        elif text.startswith("/статистика"):
+            reply = cmd_statistics()
+        elif text.startswith("/передать_владение "):
+            args = text.split(maxsplit=1)
+            if len(args) > 1:
+                new_owner_id = args[1].strip()
+                reply = cmd_transfer_ownership(user_id, chat_id, new_owner_id)
+            else:
+                reply = "❌ Укажи ID нового владельца: /передать_владение <user_id>"
+        elif text.startswith("/назначить_модератора "):
+            args = text.split(maxsplit=2)
+            if len(args) >= 3:
+                target_id = args[1].strip()
+                rank = args[2].strip()
+                reply = cmd_promote_direct(user_id, chat_id, target_id, rank)
+            else:
+                reply = "❌ Формат: /назначить_модератора <user_id> <ранг>"
+        elif text.startswith("/снять_модератора "):
+            args = text.split(maxsplit=1)
+            if len(args) > 1:
+                target_id = args[1].strip()
+                reply = cmd_demote(user_id, chat_id, target_id)
+            else:
+                reply = "❌ Укажи ID пользователя: /снять_модератора <user_id>"
+
         else:
-            reply = on_message(user_id, text, fingerprint, message_id=message_id,
-                               api_send_func=api_send, api_delete_func=api_delete, chat_id=chat_id)
+            # Обработка обычного сообщения с учётом настроек
+            settings = get_bot_settings(chat_id)
+
+            if settings['profanity_filter']:
+                reply = on_message(user_id, text, fingerprint, message_id=message_id,
+                                   api_send_func=api_send, api_delete_func=api_delete, chat_id=chat_id)
+            else:
+                ensure_user(user_id)
+                save_message(user_id, text)
+                if settings['xp_system']:
+                    xp, status = antifarm.get_message_xp(user_id, text)
+                    if xp > 0:
+                        add_xp(user_id, xp)
+                reply = None
 
         if reply:
             if isinstance(reply, dict):

@@ -109,6 +109,22 @@ def init_db():
                     fingerprint TEXT,
                     UNIQUE(user_id, fingerprint)
                 );
+
+                CREATE TABLE IF NOT EXISTS bot_owners (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL,
+                    assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS bot_settings (
+                    chat_id TEXT PRIMARY KEY,
+                    profanity_filter BOOLEAN DEFAULT TRUE,
+                    welcome_message BOOLEAN DEFAULT TRUE,
+                    xp_system BOOLEAN DEFAULT TRUE,
+                    auto_moderation BOOLEAN DEFAULT TRUE,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
             """)
 
 
@@ -196,10 +212,7 @@ def save_message(user_id, text):
             cur.execute("INSERT INTO messages (user_id, text) VALUES (%s, %s)", (str(user_id), text))
 
 
-# ⬇️ НОВОЕ: Функции для голосований
-
 def get_voters_for_promotion():
-    """Возвращает список user_id всех модераторов и выше."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -210,7 +223,6 @@ def get_voters_for_promotion():
 
 
 def create_promotion_vote(candidate_id, target_rank, ends_at):
-    """Создаёт голосование за повышение."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -222,7 +234,6 @@ def create_promotion_vote(candidate_id, target_rank, ends_at):
 
 
 def get_active_promotion_vote(candidate_id):
-    """Возвращает активное голосование за повышение кандидата (если есть)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -234,7 +245,6 @@ def get_active_promotion_vote(candidate_id):
 
 
 def cast_promotion_vote(vote_id, voter_id, choice):
-    """Голосует за/против повышения. Возвращает True если голос учтён, False если уже голосовал."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT choice FROM vote_ballots WHERE vote_id=%s AND voter_id=%s",
@@ -247,29 +257,23 @@ def cast_promotion_vote(vote_id, voter_id, choice):
 
 
 def get_vote_results(vote_id):
-    """Возвращает результаты голосования."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT choice, COUNT(*) AS count 
-                FROM vote_ballots 
-                WHERE vote_id=%s 
-                GROUP BY choice
+                FROM vote_ballots WHERE vote_id=%s GROUP BY choice
             """, (vote_id,))
             results = {row["choice"]: row["count"] for row in cur.fetchall()}
             return results.get("yes", 0), results.get("no", 0), results.get("yes", 0) + results.get("no", 0)
 
 
 def close_vote(vote_id, result):
-    """Закрывает голосование с указанием результата."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE votes SET status='closed', result=%s WHERE id=%s",
-                        (result, vote_id))
+            cur.execute("UPDATE votes SET status='closed', result=%s WHERE id=%s", (result, vote_id))
 
 
 def get_all_active_votes():
-    """Возвращает все активные голосования."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM votes WHERE status='active'")
@@ -277,8 +281,94 @@ def get_all_active_votes():
 
 
 def set_promotion_cooldown(user_id, until):
-    """Устанавливает кулдаун на повторную подачу заявки."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET promotion_cooldown=%s WHERE user_id=%s",
-                        (until, str(user_id)))
+            cur.execute("UPDATE users SET promotion_cooldown=%s WHERE user_id=%s", (until, str(user_id)))
+
+
+# Функции для владельцев бота
+
+def get_bot_owner(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT owner_id FROM bot_owners WHERE chat_id=%s", (str(chat_id),))
+            result = cur.fetchone()
+            return result["owner_id"] if result else None
+
+
+def set_bot_owner(chat_id, owner_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO bot_owners (chat_id, owner_id) 
+                VALUES (%s, %s)
+                ON CONFLICT (chat_id) DO UPDATE SET owner_id = %s
+            """, (str(chat_id), str(owner_id), str(owner_id)))
+
+
+def is_bot_owner(user_id, chat_id):
+    owner_id = get_bot_owner(chat_id)
+    return owner_id == str(user_id)
+
+
+def get_bot_settings(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM bot_settings WHERE chat_id=%s", (str(chat_id),))
+            result = cur.fetchone()
+            if result:
+                return dict(result)
+            cur.execute("""
+                INSERT INTO bot_settings (chat_id) 
+                VALUES (%s) RETURNING *
+            """, (str(chat_id),))
+            return dict(cur.fetchone())
+
+
+def update_bot_setting(chat_id, setting, value):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(f"""
+                UPDATE bot_settings 
+                SET {setting} = %s, updated_at = CURRENT_TIMESTAMP
+                WHERE chat_id = %s
+            """, (value, str(chat_id)))
+
+
+def get_chat_statistics():
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS count FROM users")
+            total_users = cur.fetchone()["count"]
+
+            cur.execute("""
+                SELECT COUNT(DISTINCT user_id) AS count
+                FROM messages WHERE created_at > NOW() - INTERVAL '7 days'
+            """)
+            active_week = cur.fetchone()["count"]
+
+            cur.execute("""
+                SELECT COUNT(*) AS count FROM messages 
+                WHERE created_at > CURRENT_DATE
+            """)
+            messages_today = cur.fetchone()["count"]
+
+            cur.execute("""
+                SELECT user_id, username, xp, rank FROM users 
+                ORDER BY xp DESC LIMIT 5
+            """)
+            top_xp = cur.fetchall()
+
+            cur.execute("""
+                SELECT user_id, username, invites_total FROM users 
+                WHERE invites_total > 0 ORDER BY invites_total DESC LIMIT 5
+            """)
+            top_invites = cur.fetchall()
+
+            return {
+                "total_users": total_users,
+                "active_week": active_week,
+                "messages_today": messages_today,
+                "top_xp": top_xp,
+                "top_invites": top_invites
+            }

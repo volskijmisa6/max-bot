@@ -1,13 +1,17 @@
 from database import (get_user, ensure_user, add_balance, spend, add_xp, set_role,
                       add_permission, save_message, parse_datetime, get_conn, add_reputation,
-                      cast_promotion_vote, get_vote_results, close_vote, set_promotion_cooldown)
+                      cast_promotion_vote, get_vote_results, close_vote, set_promotion_cooldown,
+                      get_bot_owner, set_bot_owner, is_bot_owner, get_bot_settings,
+                      update_bot_setting, get_chat_statistics)
 from economy import try_promote, buy_specialization
 from achievements import check_achievements, ACHIEVEMENTS
 from antifarm import AntiFarm
 from profanity import check_profanity, get_penalty
 from config import RANKS, SPECIALIZATIONS, RANK_ORDER, VOTE_SETTINGS
 from datetime import datetime, timedelta
+import logging
 
+logger = logging.getLogger(__name__)
 antifarm = AntiFarm()
 
 
@@ -56,7 +60,6 @@ def cmd_buy(user_id, item):
 
 
 def cmd_promote(user_id):
-    """Команда /повысить — возвращает сообщение или данные для голосования."""
     return try_promote(user_id)
 
 
@@ -109,7 +112,9 @@ def on_message(user_id, text, fingerprint=None, message_id=None, api_send_func=N
         add_reputation(user_id, penalty["rep_penalty"])
 
         if api_delete_func and message_id and chat_id:
-            api_delete_func(chat_id, message_id)
+            deleted = api_delete_func(chat_id, message_id)
+            if not deleted:
+                logger.warning(f"[PROFANITY] Не удалось удалить сообщение {message_id}")
 
         warning_text = f"""{penalty['message']}
 
@@ -153,7 +158,6 @@ def on_invite(inviter_id, new_id, fingerprint=None, api_send_func=None, chat_id=
                         (str(inviter_id), str(new_id)))
             if cur.fetchone():
                 return None
-
             cur.execute(
                 "INSERT INTO invites (inviter_id, invitee_id, rewarded) VALUES (%s, %s, 1)",
                 (str(inviter_id), str(new_id))
@@ -167,7 +171,7 @@ def on_invite(inviter_id, new_id, fingerprint=None, api_send_func=None, chat_id=
 
     new_achs = check_achievements(str(inviter_id))
 
-    response_text = f"🎉 Добро пожаловать, новый участник! "
+    response_text = "🎉 Добро пожаловать, новый участник! "
 
     if new_achs and api_send_func and chat_id:
         for ach in new_achs:
@@ -180,7 +184,6 @@ _{ach['desc']}_
 ⭐ XP: **+{ach['reward']['xp']}**"""
             if ach['reward'].get('title'):
                 achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
-
             api_send_func(chat_id, achievement_text)
         response_text += "Пригласивший получил достижение и 50 XP! 🚀"
     else:
@@ -189,22 +192,16 @@ _{ach['desc']}_
     return response_text
 
 
-# ⬇️ НОВОЕ: Обработка голосования за повышение
-
 def handle_promotion_vote(user_id, vote_id, choice, api_send_func=None):
-    """Обрабатывает голос модератора за/против повышения."""
     vote_result = cast_promotion_vote(vote_id, user_id, choice)
-
     if not vote_result:
         return "❌ Ты уже проголосовал в этом голосовании"
-
     choice_name = "✅ ЗА" if choice == "yes" else "❌ ПРОТИВ"
     return f"✅ Твой голос ({choice_name}) учтён. Спасибо за участие!"
 
 
 def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
-    """Завершает голосование и обрабатывает результат."""
-    from database import get_all_active_votes, get_voters_for_promotion
+    from database import get_voters_for_promotion
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -221,16 +218,12 @@ def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
             voters = get_voters_for_promotion()
             total_voters = len(voters)
 
-            # Исключаем самого кандидата из числа голосующих, если он модератор
             if any(v["user_id"] == str(candidate_id) for v in voters):
                 total_voters -= 1
 
             threshold = VOTE_SETTINGS["threshold"]
             quorum = VOTE_SETTINGS["quorum"]
 
-            # Условия принятия:
-            # 1. Проголосовало >= 50% модераторов
-            # 2. Из них >= 2/3 проголосовали "за"
             quorum_met = total >= total_voters * quorum if total_voters > 0 else False
             threshold_met = (yes_count / total >= threshold) if total > 0 else False
 
@@ -239,7 +232,6 @@ def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
             rank_name = RANKS[target_rank]["name"]
 
             if quorum_met and threshold_met:
-                # ✅ ПОВЫШЕНИЕ
                 set_role(candidate_id, target_rank)
                 close_vote(vote_id, "approved")
 
@@ -255,20 +247,16 @@ def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
 
 ✅ **Решение: ПОВЫШЕН!** Поздравляем! 🎊"""
 
-                # Уведомляем кандидата
                 if api_send_func and chat_id:
                     api_send_func(chat_id, result_text)
 
                 return result_text
             else:
-                # ❌ ОТКАЗ
                 close_vote(vote_id, "rejected")
 
-                # Устанавливаем кулдаун
                 cooldown_until = datetime.now() + timedelta(days=VOTE_SETTINGS["cooldown_days"])
                 set_promotion_cooldown(candidate_id, cooldown_until)
 
-                reason = ""
                 if not quorum_met:
                     reason = f"Не достигнут кворум (проголосовало {total}/{total_voters}, нужно {int(total_voters * quorum) + 1})"
                 else:
@@ -293,6 +281,152 @@ def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
                     api_send_func(chat_id, result_text)
 
                 return result_text
+
+
+# Команды для владельцев бота
+
+def cmd_assign_owner(user_id, chat_id):
+    current_owner = get_bot_owner(chat_id)
+    if current_owner:
+        return f"❌ Владелец уже назначен: ID {current_owner}"
+    set_bot_owner(chat_id, user_id)
+    return "✅ Теперь ты владелец бота в этом чате! Используй /админ_панель для управления."
+
+
+def cmd_transfer_ownership(user_id, chat_id, new_owner_id):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только текущий владелец может передать права"
+    set_bot_owner(chat_id, new_owner_id)
+    return f"✅ Права владельца переданы пользователю ID {new_owner_id}"
+
+
+def cmd_admin_panel(user_id, chat_id):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец бота может использовать эту команду"
+
+    settings = get_bot_settings(chat_id)
+
+    text = f"""⚙️ **Панель управления ботом**
+
+📊 Текущие настройки:
+• Фильтр мата: {'✅ Вкл' if settings['profanity_filter'] else '❌ Выкл'}
+• Приветственные сообщения: {'✅ Вкл' if settings['welcome_message'] else '❌ Выкл'}
+• Система XP: {'✅ Вкл' if settings['xp_system'] else '❌ Выкл'}
+• Автомодерация: {'✅ Вкл' if settings['auto_moderation'] else '❌ Выкл'}
+
+Выбери действие:"""
+
+    buttons = [
+        [{"type": "callback", "text": "📊 Статистика чата", "payload": "admin_stats"}],
+        [{"type": "callback", "text": "🔧 Фильтр мата", "payload": "admin_toggle_profanity"}],
+        [{"type": "callback", "text": "💬 Приветствия", "payload": "admin_toggle_welcome"}],
+        [{"type": "callback", "text": "⭐ Система XP", "payload": "admin_toggle_xp"}],
+        [{"type": "callback", "text": "🛡️ Автомодерация", "payload": "admin_toggle_automod"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
+    ]
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_statistics():
+    stats = get_chat_statistics()
+
+    text = f"""📊 **Статистика чата**
+
+👥 Всего пользователей: **{stats['total_users']}**
+🔥 Активных за неделю: **{stats['active_week']}**
+💬 Сообщений сегодня: **{stats['messages_today']}**
+
+🏆 **Топ-5 по XP:**
+"""
+
+    for i, user in enumerate(stats['top_xp'], 1):
+        name = user['username'] or 'Без имени'
+        rank_name = RANKS.get(user['rank'], {}).get('name', user['rank'])
+        text += f"{i}. {name} — {user['xp']} XP ({rank_name})\n"
+
+    text += "\n🤝 **Топ-5 по приглашениям:**\n"
+
+    for i, user in enumerate(stats['top_invites'], 1):
+        name = user['username'] or 'Без имени'
+        text += f"{i}. {name} — {user['invites_total']} приглашений\n"
+
+    buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_promote_direct(user_id, chat_id, target_id, new_rank):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец бота может повышать без голосования"
+
+    target_user = get_user(target_id)
+    if not target_user:
+        return "❌ Пользователь не найден"
+
+    if new_rank not in RANK_ORDER:
+        return f"❌ Некорректный ранг. Доступные: {', '.join(RANK_ORDER)}"
+
+    set_role(target_id, new_rank)
+    rank_name = RANKS[new_rank]["name"]
+    return f"✅ Пользователь **{target_user['username']}** повышен до ранга **{rank_name}**"
+
+
+def cmd_demote(user_id, chat_id, target_id):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец бота может снимать модераторов"
+
+    target_user = get_user(target_id)
+    if not target_user:
+        return "❌ Пользователь не найден"
+
+    current_rank_index = RANK_ORDER.index(target_user['rank'])
+    mod_index = RANK_ORDER.index('mod')
+
+    if current_rank_index < mod_index:
+        return "❌ Этот пользователь не является модератором или выше"
+
+    set_role(target_id, 'activist')
+    return f"✅ Пользователь **{target_user['username']}** понижен до ранга **Активист**"
+
+
+def handle_admin_callback(user_id, chat_id, callback_data):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец бота может использовать эти функции"
+
+    settings = get_bot_settings(chat_id)
+
+    if callback_data == "admin_stats":
+        return cmd_statistics()
+
+    elif callback_data == "admin_panel":
+        return cmd_admin_panel(user_id, chat_id)
+
+    elif callback_data == "admin_toggle_profanity":
+        new_value = not settings['profanity_filter']
+        update_bot_setting(chat_id, 'profanity_filter', new_value)
+        status = "✅ Включён" if new_value else "❌ Выключен"
+        return f"🔧 Фильтр мата: {status}"
+
+    elif callback_data == "admin_toggle_welcome":
+        new_value = not settings['welcome_message']
+        update_bot_setting(chat_id, 'welcome_message', new_value)
+        status = "✅ Включены" if new_value else "❌ Выключены"
+        return f"💬 Приветственные сообщения: {status}"
+
+    elif callback_data == "admin_toggle_xp":
+        new_value = not settings['xp_system']
+        update_bot_setting(chat_id, 'xp_system', new_value)
+        status = "✅ Включена" if new_value else "❌ Выключена"
+        return f"⭐ Система XP: {status}"
+
+    elif callback_data == "admin_toggle_automod":
+        new_value = not settings['auto_moderation']
+        update_bot_setting(chat_id, 'auto_moderation', new_value)
+        status = "✅ Включена" if new_value else "❌ Выключена"
+        return f"🛡️ Автомодерация: {status}"
+
+    return None
 
 
 def handle_callback(user_id, callback_data):
