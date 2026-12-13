@@ -62,7 +62,6 @@ def api_send(chat_id, text, user_id=None, buttons=None):
         "text": text
     }
 
-    # Добавляем кнопки, если они есть
     if buttons:
         payload["attachments"] = [{
             "type": "inline_keyboard",
@@ -86,18 +85,29 @@ def webhook():
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
 
-    # Обработка нажатия на кнопку (callback_query)
-    if update_type == "callback_query":
-        callback = data.get("callback_query", {})
+    # ⬇️ ПРАВИЛЬНАЯ обработка нажатия на кнопку в MAX API
+    if update_type == "message_callback":
+        callback = data.get("callback", {})
         callback_data = callback.get("payload", "")
-        user_id = callback.get("from", {}).get("user_id")
-        chat_id = callback.get("message", {}).get("recipient", {}).get("chat_id")
+        user = callback.get("user", {})
+        user_id = user.get("user_id")
+
+        message = data.get("message", {})
+        recipient = message.get("recipient", {})
+        chat_id = recipient.get("chat_id")
 
         if user_id and callback_data:
-            logger.info(f"[CALLBACK] Пользователь {user_id} нажал: {callback_data}")
+            logger.info(f"[CALLBACK] Пользователь {user_id} нажал кнопку: {callback_data}")
             reply = handle_callback(user_id, callback_data)
+
             if reply and chat_id:
-                api_send(chat_id, reply, user_id=user_id)
+                if isinstance(reply, dict):
+                    api_send(chat_id, reply["text"], user_id=user_id, buttons=reply.get("buttons"))
+                else:
+                    api_send(chat_id, reply, user_id=user_id)
+            else:
+                logger.warning("[CALLBACK] Обработчик не вернул ответ или chat_id отсутствует")
+
         return jsonify({"ok": True})
 
     if update_type in ["message_created", "bot_started"]:
@@ -138,7 +148,6 @@ def webhook():
             reply = on_message(user_id, text, fingerprint)
 
         if reply:
-            # Проверяем, есть ли кнопки в ответе
             if isinstance(reply, dict):
                 api_send(chat_id, reply["text"], user_id=user_id, buttons=reply.get("buttons"))
             else:
