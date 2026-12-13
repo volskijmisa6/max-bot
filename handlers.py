@@ -283,8 +283,6 @@ def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
                 return result_text
 
 
-# Команды для владельцев бота
-
 def cmd_assign_owner(user_id, chat_id):
     current_owner = get_bot_owner(chat_id)
     if current_owner:
@@ -318,6 +316,7 @@ def cmd_admin_panel(user_id, chat_id):
 
     buttons = [
         [{"type": "callback", "text": "📊 Статистика чата", "payload": "admin_stats"}],
+        [{"type": "callback", "text": "💰 Выдать валюту", "payload": "admin_give_currency"}],
         [{"type": "callback", "text": "🔧 Фильтр мата", "payload": "admin_toggle_profanity"}],
         [{"type": "callback", "text": "💬 Приветствия", "payload": "admin_toggle_welcome"}],
         [{"type": "callback", "text": "⭐ Система XP", "payload": "admin_toggle_xp"}],
@@ -343,13 +342,13 @@ def cmd_statistics():
     for i, user in enumerate(stats['top_xp'], 1):
         name = user['username'] or 'Без имени'
         rank_name = RANKS.get(user['rank'], {}).get('name', user['rank'])
-        text += f"{i}. {name} — {user['xp']} XP ({rank_name})\n"
+        text += f"{i}. {name} (ID: {user['user_id']}) — {user['xp']} XP ({rank_name})\n"
 
     text += "\n🤝 **Топ-5 по приглашениям:**\n"
 
     for i, user in enumerate(stats['top_invites'], 1):
         name = user['username'] or 'Без имени'
-        text += f"{i}. {name} — {user['invites_total']} приглашений\n"
+        text += f"{i}. {name} (ID: {user['user_id']}) — {user['invites_total']} приглашений\n"
 
     buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
 
@@ -390,6 +389,33 @@ def cmd_demote(user_id, chat_id, target_id):
     return f"✅ Пользователь **{target_user['username']}** понижен до ранга **Активист**"
 
 
+def cmd_give_currency(user_id, chat_id, target_id, currency_type, amount):
+    """Выдаёт валюту пользователю."""
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец бота может выдавать валюту"
+
+    target_user = get_user(target_id)
+    if not target_user:
+        return "❌ Пользователь не найден"
+
+    try:
+        amount = int(amount)
+    except ValueError:
+        return "❌ Сумма должна быть числом"
+
+    if currency_type == "монеты":
+        add_balance(target_id, amount)
+        return f"✅ Пользователю **{target_user['username']}** выдано **{amount}** монет"
+    elif currency_type == "опыт":
+        add_xp(target_id, amount)
+        return f"✅ Пользователю **{target_user['username']}** выдано **{amount}** XP"
+    elif currency_type == "репутация":
+        add_reputation(target_id, amount)
+        return f"✅ Пользователю **{target_user['username']}** выдано **{amount}** репутации"
+    else:
+        return "❌ Неизвестный тип валюты. Доступные: монеты, опыт, репутация"
+
+
 def handle_admin_callback(user_id, chat_id, callback_data):
     if not is_bot_owner(user_id, chat_id):
         return "❌ Только владелец бота может использовать эти функции"
@@ -401,6 +427,21 @@ def handle_admin_callback(user_id, chat_id, callback_data):
 
     elif callback_data == "admin_panel":
         return cmd_admin_panel(user_id, chat_id)
+
+    elif callback_data == "admin_give_currency":
+        text = """💰 **Выдача валюты**
+
+Используй команду:
+`/выдать <user_id> <тип> <сумма>`
+
+Примеры:
+• `/выдать 68361211 монеты 100`
+• `/выдать 68361211 опыт 50`
+• `/выдать 68361211 репутация 10`
+
+Доступные типы: монеты, опыт, репутация"""
+        buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
+        return {"text": text, "buttons": buttons}
 
     elif callback_data == "admin_toggle_profanity":
         new_value = not settings['profanity_filter']

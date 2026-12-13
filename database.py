@@ -286,8 +286,6 @@ def set_promotion_cooldown(user_id, until):
             cur.execute("UPDATE users SET promotion_cooldown=%s WHERE user_id=%s", (until, str(user_id)))
 
 
-# Функции для владельцев бота
-
 def get_bot_owner(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:

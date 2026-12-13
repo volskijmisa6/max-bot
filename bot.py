@@ -10,8 +10,8 @@ from handlers import (cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievement
                       cmd_progress, on_message, on_invite, handle_callback,
                       handle_promotion_vote, finalize_promotion_vote,
                       cmd_assign_owner, cmd_transfer_ownership, cmd_admin_panel,
-                      cmd_statistics, cmd_promote_direct, cmd_demote, handle_admin_callback,
-                      ensure_user, save_message, add_xp)
+                      cmd_statistics, cmd_promote_direct, cmd_demote, cmd_give_currency,
+                      handle_admin_callback, ensure_user, save_message, add_xp)
 from scheduler import start_scheduler
 from database import init_db, get_user, get_bot_settings
 from antifarm import AntiFarm
@@ -83,15 +83,18 @@ def api_send(chat_id, text, user_id=None, buttons=None):
 
 
 def api_delete(chat_id, message_id):
+    """Удаляет сообщение из чата."""
+    # ИСПРАВЛЕНО: Передаём chat_id как query-параметр
     api_url = f"https://platform-api2.max.ru/messages/{message_id}"
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
     }
+    params = {"chat_id": str(chat_id)}
 
     try:
         logger.info(f"[API DELETE] Удаляю сообщение {message_id} из чата {chat_id}")
-        response = requests.delete(api_url, headers=headers, timeout=10, verify=False)
+        response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
         logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:200]}")
 
         if response.status_code != 200:
@@ -236,7 +239,6 @@ def webhook():
         elif text.startswith("/прогресс"):
             reply = cmd_progress(user_id)
 
-        # Команды для владельцев
         elif text.startswith("/назначить_владельца"):
             reply = cmd_assign_owner(user_id, chat_id)
         elif text.startswith("/админ_панель"):
@@ -265,9 +267,18 @@ def webhook():
                 reply = cmd_demote(user_id, chat_id, target_id)
             else:
                 reply = "❌ Укажи ID пользователя: /снять_модератора <user_id>"
+        elif text.startswith("/выдать "):
+            # НОВОЕ: Команда выдачи валюты
+            args = text.split(maxsplit=3)
+            if len(args) >= 4:
+                target_id = args[1].strip()
+                currency_type = args[2].strip()
+                amount = args[3].strip()
+                reply = cmd_give_currency(user_id, chat_id, target_id, currency_type, amount)
+            else:
+                reply = "❌ Формат: /выдать <user_id> <тип> <сумма>\nПример: /выдать 68361211 монеты 100"
 
         else:
-            # Обработка обычного сообщения с учётом настроек
             settings = get_bot_settings(chat_id)
 
             if settings['profanity_filter']:
