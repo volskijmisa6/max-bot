@@ -29,6 +29,17 @@ except ImportError:
 
 app = Flask(__name__)
 
+# ⬇️ КРИТИЧЕСКИ ВАЖНО: Инициализируем базу СРАЗУ при импорте модуля
+# Это гарантирует, что таблицы будут созданы на Render (gunicorn)
+logger.info("[INIT] Инициализация базы данных...")
+init_db()
+logger.info("[INIT] База данных готова!")
+
+# ⬇️ Запускаем планировщик (зарплаты и т.д.) тоже сразу
+logger.info("[INIT] Запуск планировщика...")
+start_scheduler(lambda chat_id, text: api_send(chat_id, text))
+logger.info("[INIT] Планировщик запущен!")
+
 
 def api_send(chat_id, text):
     """Реальная отправка сообщения в MAX."""
@@ -54,15 +65,12 @@ def api_send(chat_id, text):
 def webhook():
     data = request.get_json(force=True)
 
-    # ⬇️ ПРАВИЛЬНОЕ название поля от MAX API
     update_type = data.get("update_type")
 
     logger.info(f"[WEBHOOK] Получено событие: {update_type}")
     logger.info(f"[WEBHOOK] Полные данные: {data}")
 
-    # MAX API присылает события с update_type, а не event
     if update_type in ["message_created", "bot_started"]:
-        # ⬇️ ПРАВИЛЬНОЕ извлечение данных из структуры MAX API
         message = data.get("message", {})
         body = message.get("body", {})
         sender = message.get("sender", {})
@@ -72,7 +80,7 @@ def webhook():
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
         username = sender.get("name", "Пользователь")
-        fingerprint = data.get("fingerprint")  # Может отсутствовать
+        fingerprint = data.get("fingerprint")
 
         logger.info(f"[WEBHOOK] Обработка сообщения от {user_id} ({username}): {text}")
 
@@ -119,7 +127,6 @@ def webhook():
     return jsonify({"ok": True})
 
 
+# Этот блок нужен только для локального запуска (python bot.py)
 if __name__ == "__main__":
-    init_db()
-    start_scheduler(api_send)
     app.run(host="0.0.0.0", port=5000)
