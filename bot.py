@@ -7,7 +7,7 @@ from datetime import datetime
 from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements,
-                      cmd_progress, on_message, on_invite, handle_callback,
+                      cmd_progress, cmd_help, on_message, on_invite, handle_callback,
                       handle_promotion_vote, finalize_promotion_vote,
                       cmd_assign_owner, cmd_transfer_ownership, cmd_admin_panel,
                       cmd_statistics, cmd_promote_direct, cmd_demote, cmd_give_currency,
@@ -158,7 +158,7 @@ def webhook():
                         api_send(chat_id, reply, buttons=buttons)
 
             else:
-                reply = handle_callback(user_id, callback_data)
+                reply = handle_callback(user_id, chat_id, callback_data)
                 if reply and chat_id:
                     if isinstance(reply, dict):
                         api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
@@ -214,6 +214,10 @@ def webhook():
         elif text.startswith("/прогресс"):
             reply = cmd_progress(user_id)
 
+        # ⬇️ НОВОЕ: Команда помощи
+        elif text.startswith("/помощь") or text.startswith("/помощ") or text.startswith("/help"):
+            reply = cmd_help(user_id, chat_id)
+
         elif text.startswith("/назначить_владельца"):
             reply = cmd_assign_owner(user_id, chat_id)
         elif text.startswith("/админ_панель"):
@@ -252,7 +256,6 @@ def webhook():
             else:
                 reply = "❌ Формат: /выдать <user_id> <тип> <сумма>\nПример: /выдать 68361211 монеты 100"
 
-        # ⬇️ НОВОЕ: Команда поиска пользователя по нику
         elif text.startswith("/кто "):
             query = text.split(maxsplit=1)[1].strip()
             reply = cmd_who_is(query)

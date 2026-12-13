@@ -30,7 +30,8 @@ def cmd_start(user_id, username):
         [{"type": "callback", "text": "🛍 Магазин", "payload": "shop"}],
         [{"type": "callback", "text": "📈 Повысить ранг", "payload": "promote"}],
         [{"type": "callback", "text": "🏆 Достижения", "payload": "achievements"}],
-        [{"type": "callback", "text": "📊 Мой прогресс", "payload": "progress"}]
+        [{"type": "callback", "text": "📊 Мой прогресс", "payload": "progress"}],
+        [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
     return {"text": text, "buttons": buttons}
 
@@ -98,6 +99,50 @@ def cmd_progress(user_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
+# ⬇️ НОВОЕ: Команда помощи с умным меню
+def cmd_help(user_id, chat_id):
+    """Показывает список команд. Для владельца — расширенный список."""
+    is_owner = is_bot_owner(user_id, chat_id)
+
+    text = """📖 **Список команд**
+
+👤 **Основные команды:**
+• `/старт` — Приветствие и главное меню
+• `/магазин` — Магазин специализаций
+• `/купить <название>` — Купить специализацию
+• `/повысить` — Попытаться повысить ранг
+• `/достижения` — Список достижений
+• `/прогресс` — Прогресс до следующего ранга
+• `/кто <ник>` — Найти пользователя по имени
+• `/помощь` — Это меню
+
+💡 **Совет:** Используй кнопки в главном меню для быстрого доступа!"""
+
+    if is_owner:
+        text += """
+
+━━━━━━━━━━━━━━━━━━
+👑 **Команды владельца:**
+• `/админ_панель` — Панель управления ботом
+• `/статистика` — Статистика чата
+• `/выдать <user_id> <тип> <сумма>` — Выдать валюту
+  Типы: `монеты`, `опыт`, `репутация`
+• `/назначить_модератора <user_id> <ранг>` — Прямое повышение
+• `/снять_модератора <user_id>` — Понизить модератора
+• `/передать_владение <user_id>` — Передать права владельца
+
+💡 **Пример:** `/выдать 68361211 монеты 100`
+💡 Используй `/кто <ник>` чтобы узнать ID пользователя"""
+    else:
+        text += """
+
+━━━━━━━━━━━━━━━━━━
+💡 Хочешь стать владельцем бота? Напиши `/назначить_владельца` (если владелец ещё не назначен)"""
+
+    buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
+    return {"text": text, "buttons": buttons}
+
+
 def on_message(user_id, text, fingerprint=None, message_id=None, api_send_func=None, api_delete_func=None,
                chat_id=None):
     ensure_user(user_id)
@@ -110,8 +155,6 @@ def on_message(user_id, text, fingerprint=None, message_id=None, api_send_func=N
     if has_profanity:
         penalty = get_penalty(severity)
         add_reputation(user_id, penalty["rep_penalty"])
-
-        # ⬇️ УБРАЛИ попытку удаления - MAX API не позволяет ботам удалять чужие сообщения
 
         warning_text = f"""⚠️ **Нарушение правил!**
 
@@ -355,14 +398,11 @@ def cmd_statistics():
     return {"text": text, "buttons": buttons}
 
 
-# ⬇️ НОВОЕ: Команда поиска пользователя по нику
 def cmd_who_is(query):
-    """Ищет пользователя по нику или имени."""
     query_lower = query.lower().strip()
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Ищем по username или полному имени
             cur.execute("""
                 SELECT user_id, username, rank, balance, xp, reputation, invites_total
                 FROM users 
@@ -431,7 +471,6 @@ def cmd_demote(user_id, chat_id, target_id):
 
 
 def cmd_give_currency(user_id, chat_id, target_id, currency_type, amount):
-    """Выдаёт валюту пользователю."""
     if not is_bot_owner(user_id, chat_id):
         return "❌ Только владелец бота может выдавать валюту"
 
@@ -513,11 +552,12 @@ def handle_admin_callback(user_id, chat_id, callback_data):
     return None
 
 
-def handle_callback(user_id, callback_data):
+def handle_callback(user_id, chat_id, callback_data):
     if callback_data == "shop": return cmd_shop(user_id)
     if callback_data == "promote": return cmd_promote(user_id)
     if callback_data == "achievements": return cmd_achievements(user_id)
     if callback_data == "progress": return cmd_progress(user_id)
+    if callback_data == "help": return cmd_help(user_id, chat_id)
     if callback_data == "back_to_start":
         user = get_user(user_id)
         return cmd_start(user_id, user["username"])
