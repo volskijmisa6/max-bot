@@ -4,11 +4,19 @@ from psycopg2.extras import RealDictCursor
 from contextlib import contextmanager
 from datetime import datetime
 
-# Получаем строку подключения из переменных окружения (Render)
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL не установлен! Добавь его в переменные окружения Render.")
+
+
+def parse_datetime(value):
+    """Универсальный парсер дат. Работает и со строкой, и с datetime-объектом."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value))
 
 
 def init_db():
@@ -120,7 +128,6 @@ def get_conn():
 def get_user(user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # ⬇️ КРИТИЧЕСКИ ВАЖНО: Преобразуем user_id в строку
             cur.execute("SELECT * FROM users WHERE user_id=%s", (str(user_id),))
             return cur.fetchone()
 

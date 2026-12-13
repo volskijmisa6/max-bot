@@ -1,5 +1,6 @@
-from database import get_conn, get_user
+from database import get_conn, get_user, parse_datetime
 from datetime import datetime
+from config import RANK_ORDER
 
 ACHIEVEMENTS = {
     "first_message": {
@@ -71,31 +72,37 @@ ACHIEVEMENTS = {
 def get_user_stats(user_id):
     """Собирает статистику пользователя."""
     with get_conn() as conn:
-        row = conn.execute("""
-            SELECT 
-                COUNT(*) AS messages_total,
-                SUM(CASE WHEN strftime('%H', created_at) BETWEEN '02' AND '04' THEN 1 ELSE 0 END) AS night_msgs
-            FROM messages WHERE user_id = ?
-        """, (user_id,)).fetchone()
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT
+                    COUNT(*) AS messages_total,
+                    SUM(CASE WHEN EXTRACT(HOUR FROM created_at) BETWEEN 2 AND 4 THEN 1 ELSE 0 END) AS night_msgs
+                FROM messages WHERE user_id = %s
+            """, (str(user_id),))
+            row = cur.fetchone()
 
-        user = conn.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
-        invites = conn.execute("SELECT COUNT(*) FROM invites WHERE inviter_id=?", (user_id,)).fetchone()[0]
-        mentees = conn.execute("""
-            SELECT COUNT(*) FROM invites i
-            JOIN users u ON u.user_id = i.invitee_id
-            WHERE i.inviter_id=? AND u.rank IN ('activist','jr_mod','mod','sr_mod','admin','head_admin')
-        """, (user_id,)).fetchone()[0]
+            cur.execute("SELECT * FROM users WHERE user_id=%s", (str(user_id),))
+            user = cur.fetchone()
 
-        from config import RANK_ORDER
-        return {
-            "messages_total": row["messages_total"] or 0,
-            "invites_total": invites,
-            "mentees_activated": mentees,
-            "days_in_chat": (datetime.now() - datetime.fromisoformat(user["joined_at"])).days,
-            "login_streak": user["login_streak"],
-            "night_messages": row["night_msgs"] or 0,
-            "rank_index": RANK_ORDER.index(user["rank"]),
-        }
+            cur.execute("SELECT COUNT(*) FROM invites WHERE inviter_id=%s", (str(user_id),))
+            invites = cur.fetchone()[0]
+
+            cur.execute("""
+                SELECT COUNT(*) FROM invites i
+                JOIN users u ON u.user_id = i.invitee_id
+                WHERE i.inviter_id=%s AND u.rank IN ('activist','jr_mod','mod','sr_mod','admin','head_admin')
+            """, (str(user_id),))
+            mentees = cur.fetchone()[0]
+
+            return {
+                "messages_total": row["messages_total"] or 0,
+                "invites_total": invites,
+                "mentees_activated": mentees,
+                "days_in_chat": (datetime.now() - parse_datetime(user["joined_at"])).days,
+                "login_streak": user["login_streak"],
+                "night_messages": row["night_msgs"] or 0,
+                "rank_index": RANK_ORDER.index(user["rank"]),
+            }
 
 
 def check_achievements(user_id):
@@ -104,7 +111,6 @@ def check_achievements(user_id):
     stats = get_user_stats(user_id)
     unlocked = set((user["achievements"] or "").split(",")) - {""}
     newly = []
-
     for key, ach in ACHIEVEMENTS.items():
         if key in unlocked:
             continue
@@ -120,12 +126,14 @@ def check_achievements(user_id):
 def unlock_achievement(user_id, key, ach):
     """Выдаёт достижение и награду."""
     with get_conn() as conn:
-        row = conn.execute("SELECT achievements FROM users WHERE user_id=?", (user_id,)).fetchone()
-        achs = set((row["achievements"] or "").split(",")) - {""}
-        achs.add(key)
-        conn.execute("""
-            UPDATE users 
-            SET achievements=?, balance=balance+?, xp=xp+?, title=? 
-            WHERE user_id=?
-        """, (",".join(achs), ach["reward"]["coins"], ach["reward"]["xp"],
-              ach["reward"].get("title", ""), user_id))
+        with conn.cursor() as cur:
+            cur.execute("SELECT achievements FROM users WHERE user_id=%s", (str(user_id),))
+            row = cur.fetchone()
+            achs = set((row["achievements"] or "").split(",")) - {""}
+            achs.add(key)
+            cur.execute("""
+                UPDATE users
+                SET achievements=%s, balance=balance+%s, xp=xp+%s, title=%s
+                WHERE user_id=%s
+            """, (",".join(achs), ach["reward"]["coins"], ach["reward"]["xp"],
+                  ach["reward"].get("title", ""), str(user_id)))
