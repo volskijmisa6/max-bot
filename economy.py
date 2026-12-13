@@ -1,4 +1,4 @@
-from database import get_user, add_balance, spend, set_role, add_permission, parse_datetime
+from database import get_user, add_balance, spend, set_role, add_permission, parse_datetime, get_all_users
 from config import RANKS, SPECIALIZATIONS, RANK_ORDER, ECONOMY
 from datetime import datetime
 
@@ -76,3 +76,15 @@ def buy_specialization(user_id, spec_id):
 def get_salary(rank):
     """Возвращает зарплату для ранга."""
     return ECONOMY.get(f"salary_{rank}", 0)
+
+
+def pay_salaries(api_send=None):
+    """Начисляет зарплату всем пользователям в соответствии с их рангом."""
+    users = get_all_users()
+    for user in users:
+        salary = get_salary(user["rank"])
+        if salary > 0:
+            add_balance(user["user_id"], salary)
+            # Если хочешь, чтобы бот писал каждому о зарплате, раскомментируй строку ниже:
+            # if api_send:
+            #     api_send(user["user_id"], f"💰 Вы получили ежедневную зарплату: {salary} монет!")
