@@ -1,5 +1,5 @@
 from database import get_user, ensure_user, add_balance, spend, add_xp, set_role, add_permission, save_message, \
-    parse_datetime, get_conn
+    parse_datetime, get_conn, add_reputation
 from economy import try_promote, buy_specialization
 from achievements import check_achievements, ACHIEVEMENTS
 from antifarm import AntiFarm
@@ -103,13 +103,11 @@ def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None
     has_profanity, severity = check_profanity(text)
     if has_profanity:
         penalty = get_penalty(severity)
-        add_balance(user_id, -penalty["coins_penalty"])
-        add_xp(user_id, -penalty["xp_penalty"])
+        add_reputation(user_id, penalty["rep_penalty"])
 
         warning_text = f"""{penalty['message']}
 
-💸 Штраф: **-{penalty['coins_penalty']}** монет
-⭐ Потеряно XP: **-{penalty['xp_penalty']}**
+⭐ Репутация: **{penalty['rep_penalty']}**
 
 Будь вежливее в следующих сообщениях! 🙏"""
 
@@ -139,40 +137,31 @@ _{ach['desc']}_
 
 
 def on_invite(inviter_id, new_id, fingerprint=None, api_send_func=None, chat_id=None):
-    """ИСПРАВЛЕНО: Гарантированная запись приглашения и выдача достижения"""
     ensure_user(str(new_id))
     ensure_user(str(inviter_id))
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Проверяем, не награждали ли уже за этого пользователя (защита от повторных добавлений)
             cur.execute("SELECT rewarded FROM invites WHERE inviter_id=%s AND invitee_id=%s",
                         (str(inviter_id), str(new_id)))
             if cur.fetchone():
-                logger.info(f"[INVITE] Приглашение {new_id} пользователем {inviter_id} уже учтено ранее.")
                 return None
 
-            # Записываем новое приглашение
             cur.execute(
                 "INSERT INTO invites (inviter_id, invitee_id, rewarded) VALUES (%s, %s, 1)",
                 (str(inviter_id), str(new_id))
             )
-            # Обновляем счётчик
             cur.execute(
                 "UPDATE users SET invites_total = invites_total + 1 WHERE user_id = %s",
                 (str(inviter_id),)
             )
 
-    # Начисляем XP
     add_xp(str(inviter_id), 50)
 
-    # ПРОВЕРЯЕМ ДОСТИЖЕНИЯ ПРИГЛАШАЮЩЕГО
     new_achs = check_achievements(str(inviter_id))
 
-    # Формируем сообщение о новом участнике
     response_text = f"🎉 Добро пожаловать, новый участник! "
 
-    # Если выпало достижение, добавляем его к сообщению
     if new_achs and api_send_func and chat_id:
         for ach in new_achs:
             achievement_text = f"""🏆 **Новое достижение!**

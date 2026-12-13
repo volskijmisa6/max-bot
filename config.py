@@ -86,11 +86,11 @@ REP_PENALTIES = {
     "inactive_7d":  -2,
 }
 
-# ⬇️ НОВОЕ: Штрафы за мат
+# Штрафы за мат (только репутация)
 PROFANITY_SETTINGS = {
-    "light":  {"rep_penalty": -3,  "coins_penalty": 10,  "xp_penalty": 5,   "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"},
-    "medium": {"rep_penalty": -7,  "coins_penalty": 30,  "xp_penalty": 15,  "message": "🚫 Среднее нарушение. Следи за языком!"},
-    "heavy":  {"rep_penalty": -15, "coins_penalty": 70,  "xp_penalty": 30,  "message": "❌ Серьёзное нарушение! Мат в чате запрещён."},
+    "light":  {"rep_penalty": -3,  "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"},
+    "medium": {"rep_penalty": -7,  "message": "🚫 Среднее нарушение. Следи за языком!"},
+    "heavy":  {"rep_penalty": -15, "message": "❌ Серьёзное нарушение! Мат в чате запрещён."},
 }
 
 # Анти-фарм

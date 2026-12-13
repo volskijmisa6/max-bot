@@ -161,6 +161,13 @@ def add_xp(user_id, amount):
             cur.execute("UPDATE users SET xp = xp + %s WHERE user_id=%s", (amount, str(user_id)))
 
 
+def add_reputation(user_id, delta):
+    """Изменяет репутацию пользователя."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET reputation = reputation + %s WHERE user_id=%s", (delta, str(user_id)))
+
+
 def set_role(user_id, role):
     with get_conn() as conn:
         with conn.cursor() as cur:

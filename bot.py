@@ -71,12 +71,9 @@ def api_send(chat_id, text, user_id=None, buttons=None):
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json(force=True)
-
-    # ⬇️ ПЕЧАТАЕМ АБСОЛЮТНО ВСЁ, ЧТО ПРИСЫЛАЕТ MAX. БЕЗ ИСКЛЮЧЕНИЙ.
-    logger.info(f"[RAW WEBHOOK DATA] {data}")
-
     update_type = data.get("update_type")
-    logger.info(f"[WEBHOOK] Распознанный тип события: {update_type}")
+
+    logger.info(f"[WEBHOOK] Получено событие: {update_type}")
 
     if update_type == "message_callback":
         callback = data.get("callback", {})
@@ -116,18 +113,20 @@ def webhook():
         logger.info(f"[WEBHOOK] Сообщение от {user_id} ({username}): {text}")
 
         reply = None
-        if text.startswith("/start"):
+
+        if text.startswith("/старт"):
             reply = cmd_start(user_id, username)
-        elif text.startswith("/shop"):
+        elif text.startswith("/магазин"):
             reply = cmd_shop(user_id)
-        elif text.startswith("/buy "):
+        elif text.startswith("/купить "):
             args = text.split(maxsplit=1)
-            reply = cmd_buy(user_id, args[1].strip() if len(args) > 1 else "")
-        elif text.startswith("/promote"):
+            item = args[1].strip() if len(args) > 1 else ""
+            reply = cmd_buy(user_id, item)
+        elif text.startswith("/повысить"):
             reply = cmd_promote(user_id)
-        elif text.startswith("/achievements"):
+        elif text.startswith("/достижения"):
             reply = cmd_achievements(user_id)
-        elif text.startswith("/progress"):
+        elif text.startswith("/прогресс"):
             reply = cmd_progress(user_id)
         else:
             reply = on_message(user_id, text, fingerprint, api_send_func=api_send, chat_id=chat_id)
@@ -151,7 +150,7 @@ def webhook():
             if msg:
                 api_send(str(chat_id), msg)
     else:
-        logger.warning(f"[WEBHOOK] Неизвестное или игнорируемое событие: {update_type}")
+        logger.warning(f"[WEBHOOK] Неизвестное событие: {update_type}")
 
     return jsonify({"ok": True})
 
