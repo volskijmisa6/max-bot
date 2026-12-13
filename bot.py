@@ -11,7 +11,7 @@ from handlers import (cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievement
                       handle_promotion_vote, finalize_promotion_vote,
                       cmd_assign_owner, cmd_transfer_ownership, cmd_admin_panel,
                       cmd_statistics, cmd_promote_direct, cmd_demote, cmd_give_currency,
-                      handle_admin_callback, ensure_user, save_message, add_xp)
+                      cmd_who_is, handle_admin_callback, ensure_user, save_message, add_xp)
 from scheduler import start_scheduler
 from database import init_db, get_user, get_bot_settings
 from antifarm import AntiFarm
@@ -80,30 +80,6 @@ def api_send(chat_id, text, user_id=None, buttons=None):
         logger.info(f"[API SEND] Статус: {response.status_code}, Ответ: {response.text[:150]}")
     except Exception as e:
         logger.error(f"[API SEND] Ошибка: {e}")
-
-
-def api_delete(chat_id, message_id):
-    """Удаляет сообщение из чата."""
-    # ИСПРАВЛЕНО: Передаём chat_id как query-параметр
-    api_url = f"https://platform-api2.max.ru/messages/{message_id}"
-    headers = {
-        "Authorization": MAX_API_TOKEN,
-        "Content-Type": "application/json"
-    }
-    params = {"chat_id": str(chat_id)}
-
-    try:
-        logger.info(f"[API DELETE] Удаляю сообщение {message_id} из чата {chat_id}")
-        response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
-        logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:200]}")
-
-        if response.status_code != 200:
-            logger.error(f"[API DELETE] Ошибка удаления: {response.text}")
-
-        return response.status_code == 200
-    except Exception as e:
-        logger.error(f"[API DELETE] Ошибка: {e}")
-        return False
 
 
 def notify_voters_about_vote(vote_data, api_send_func):
@@ -201,7 +177,6 @@ def webhook():
         user_id = sender.get("user_id")
         username = sender.get("name", "Пользователь")
         fingerprint = data.get("fingerprint")
-        message_id = body.get("mid")
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
@@ -268,7 +243,6 @@ def webhook():
             else:
                 reply = "❌ Укажи ID пользователя: /снять_модератора <user_id>"
         elif text.startswith("/выдать "):
-            # НОВОЕ: Команда выдачи валюты
             args = text.split(maxsplit=3)
             if len(args) >= 4:
                 target_id = args[1].strip()
@@ -278,12 +252,16 @@ def webhook():
             else:
                 reply = "❌ Формат: /выдать <user_id> <тип> <сумма>\nПример: /выдать 68361211 монеты 100"
 
+        # ⬇️ НОВОЕ: Команда поиска пользователя по нику
+        elif text.startswith("/кто "):
+            query = text.split(maxsplit=1)[1].strip()
+            reply = cmd_who_is(query)
+
         else:
             settings = get_bot_settings(chat_id)
 
             if settings['profanity_filter']:
-                reply = on_message(user_id, text, fingerprint, message_id=message_id,
-                                   api_send_func=api_send, api_delete_func=api_delete, chat_id=chat_id)
+                reply = on_message(user_id, text, fingerprint, api_send_func=api_send, chat_id=chat_id)
             else:
                 ensure_user(user_id)
                 save_message(user_id, text)

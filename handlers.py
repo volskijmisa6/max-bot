@@ -111,15 +111,13 @@ def on_message(user_id, text, fingerprint=None, message_id=None, api_send_func=N
         penalty = get_penalty(severity)
         add_reputation(user_id, penalty["rep_penalty"])
 
-        if api_delete_func and message_id and chat_id:
-            deleted = api_delete_func(chat_id, message_id)
-            if not deleted:
-                logger.warning(f"[PROFANITY] Не удалось удалить сообщение {message_id}")
+        # ⬇️ УБРАЛИ попытку удаления - MAX API не позволяет ботам удалять чужие сообщения
 
-        warning_text = f"""{penalty['message']}
+        warning_text = f"""⚠️ **Нарушение правил!**
+
+{penalty['message']}
 
 ⭐ Репутация: **{penalty['rep_penalty']}**
-🗑️ Сообщение удалено
 
 Будь вежливее в следующих сообщениях! 🙏"""
 
@@ -342,17 +340,60 @@ def cmd_statistics():
     for i, user in enumerate(stats['top_xp'], 1):
         name = user['username'] or 'Без имени'
         rank_name = RANKS.get(user['rank'], {}).get('name', user['rank'])
-        text += f"{i}. {name} (ID: {user['user_id']}) — {user['xp']} XP ({rank_name})\n"
+        text += f"{i}. {name} (ID: `{user['user_id']}`) — {user['xp']} XP ({rank_name})\n"
 
     text += "\n🤝 **Топ-5 по приглашениям:**\n"
 
     for i, user in enumerate(stats['top_invites'], 1):
         name = user['username'] or 'Без имени'
-        text += f"{i}. {name} (ID: {user['user_id']}) — {user['invites_total']} приглашений\n"
+        text += f"{i}. {name} (ID: `{user['user_id']}`) — {user['invites_total']} приглашений\n"
+
+    text += "\n💡 **Подсказка:** Используй `/кто <ник>` чтобы найти ID пользователя"
 
     buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
 
     return {"text": text, "buttons": buttons}
+
+
+# ⬇️ НОВОЕ: Команда поиска пользователя по нику
+def cmd_who_is(query):
+    """Ищет пользователя по нику или имени."""
+    query_lower = query.lower().strip()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            # Ищем по username или полному имени
+            cur.execute("""
+                SELECT user_id, username, rank, balance, xp, reputation, invites_total
+                FROM users 
+                WHERE LOWER(username) LIKE %s 
+                LIMIT 10
+            """, (f"%{query_lower}%",))
+            results = cur.fetchall()
+
+    if not results:
+        return f"❌ Пользователь с ником **{query}** не найден"
+
+    if len(results) == 1:
+        user = results[0]
+        rank_name = RANKS.get(user['rank'], {}).get('name', user['rank'])
+        text = f"""🔍 **Пользователь найден!**
+
+👤 **Имя:** {user['username']}
+🆔 **ID:** `{user['user_id']}`
+🏅 **Ранг:** {rank_name}
+💰 **Баланс:** {user['balance']} монет
+⭐ **XP:** {user['xp']}
+⭐ **Репутация:** {user['reputation']}
+🤝 **Приглашений:** {user['invites_total']}"""
+        return text
+    else:
+        text = f"🔍 **Найдено несколько пользователей по запросу '{query}':**\n\n"
+        for i, user in enumerate(results, 1):
+            rank_name = RANKS.get(user['rank'], {}).get('name', user['rank'])
+            text += f"{i}. **{user['username']}** (ID: `{user['user_id']}`) — {rank_name}\n"
+        text += "\n💡 Уточни запрос или используй ID напрямую"
+        return text
 
 
 def cmd_promote_direct(user_id, chat_id, target_id, new_rank):
@@ -439,7 +480,9 @@ def handle_admin_callback(user_id, chat_id, callback_data):
 • `/выдать 68361211 опыт 50`
 • `/выдать 68361211 репутация 10`
 
-Доступные типы: монеты, опыт, репутация"""
+Доступные типы: монеты, опыт, репутация
+
+💡 Используй `/кто <ник>` чтобы узнать ID пользователя"""
         buttons = [[{"type": "callback", "text": "🔙 К панели", "payload": "admin_panel"}]]
         return {"text": text, "buttons": buttons}
 
