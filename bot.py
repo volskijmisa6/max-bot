@@ -9,7 +9,7 @@ from handlers import cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements
 from scheduler import start_scheduler
 from database import init_db
 
-# Настройка логирования (чтобы gunicorn выводил наши print'ы в Render Logs)
+# Настройка логирования
 logging.basicConfig(
     level=logging.INFO,
     format='[%(asctime)s] %(levelname)s: %(message)s',
@@ -53,23 +53,26 @@ def api_send(chat_id, text):
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json(force=True)
-    event = data.get("event")
 
-    # ⬇️ ВАЖНО: Логируем ВСЁ, что приходит от MAX, чтобы увидеть реальную структуру
-    logger.info(f"[WEBHOOK] Получено событие: {event}")
+    # ⬇️ ПРАВИЛЬНОЕ название поля от MAX API
+    update_type = data.get("update_type")
+
+    logger.info(f"[WEBHOOK] Получено событие: {update_type}")
     logger.info(f"[WEBHOOK] Полные данные: {data}")
 
-    # MAX API может присылать события с разными названиями — обрабатываем все варианты
-    if event in ["message_created", "message.new", "bot_started", "message"]:
-        text = data.get("text", "").strip()
+    # MAX API присылает события с update_type, а не event
+    if update_type in ["message_created", "bot_started"]:
+        # ⬇️ ПРАВИЛЬНОЕ извлечение данных из структуры MAX API
+        message = data.get("message", {})
+        body = message.get("body", {})
+        sender = message.get("sender", {})
+        recipient = message.get("recipient", {})
 
-        # Извлекаем chat_id из события (это надёжнее, чем из переменной окружения)
-        chat_id = data.get("chat_id") or data.get("chat", {}).get("id") or CHAT_ID
-
-        from_user = data.get("from", {}) or data.get("sender", {})
-        user_id = from_user.get("id", "unknown")
-        username = from_user.get("name", "Пользователь")
-        fingerprint = data.get("fingerprint")
+        text = body.get("text", "").strip()
+        chat_id = recipient.get("chat_id")
+        user_id = sender.get("user_id")
+        username = sender.get("name", "Пользователь")
+        fingerprint = data.get("fingerprint")  # Может отсутствовать
 
         logger.info(f"[WEBHOOK] Обработка сообщения от {user_id} ({username}): {text}")
 
@@ -92,22 +95,26 @@ def webhook():
         else:
             reply = on_message(user_id, text, fingerprint)
 
-        if reply:
+        if reply and chat_id:
             logger.info(f"[WEBHOOK] Отвечаю пользователю: {reply[:50]}...")
             api_send(chat_id, reply)
         else:
-            logger.warning("[WEBHOOK] Команда не вернула ответ")
+            logger.warning("[WEBHOOK] Команда не вернула ответ или chat_id отсутствует")
 
-    elif event in ["chat_member_added", "chat.member.added"]:
+    elif update_type == "chat_member_added":
+        message = data.get("message", {})
+        recipient = message.get("recipient", {})
+        chat_id = recipient.get("chat_id")
+
         inviter = data.get("added_by", {}).get("id")
         new_id = data.get("member", {}).get("id")
-        chat_id = data.get("chat_id") or data.get("chat", {}).get("id") or CHAT_ID
         fingerprint = data.get("fingerprint")
-        if inviter and new_id:
+
+        if inviter and new_id and chat_id:
             msg = on_invite(inviter, new_id, fingerprint)
             api_send(chat_id, msg)
     else:
-        logger.warning(f"[WEBHOOK] Неизвестное событие: {event}")
+        logger.warning(f"[WEBHOOK] Неизвестное событие: {update_type}")
 
     return jsonify({"ok": True})
 
