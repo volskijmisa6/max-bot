@@ -6,7 +6,7 @@ import urllib3
 from flask import Flask, request, jsonify
 
 from handlers import cmd_start, cmd_shop, cmd_buy, cmd_promote, cmd_achievements, cmd_progress, on_message, on_invite, \
-    handle_callback
+    handle_callback, cmd_vote, cmd_vote_results, handle_vote_callback
 from scheduler import start_scheduler
 from database import init_db
 
@@ -68,6 +68,23 @@ def api_send(chat_id, text, user_id=None, buttons=None):
         logger.error(f"[API SEND] Ошибка: {e}")
 
 
+def api_delete(chat_id, message_id):
+    """Удаляет сообщение из чата."""
+    api_url = f"https://platform-api2.max.ru/messages/{message_id}"
+    headers = {
+        "Authorization": MAX_API_TOKEN
+    }
+
+    try:
+        logger.info(f"[API DELETE] Удаляю сообщение {message_id} из чата {chat_id}")
+        response = requests.delete(api_url, headers=headers, timeout=10, verify=False)
+        logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:150]}")
+        return response.status_code == 200
+    except Exception as e:
+        logger.error(f"[API DELETE] Ошибка: {e}")
+        return False
+
+
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json(force=True)
@@ -87,7 +104,13 @@ def webhook():
 
         if user_id and callback_data:
             logger.info(f"[CALLBACK] Пользователь {user_id} нажал: {callback_data}")
-            reply = handle_callback(user_id, callback_data)
+
+            # ⬇️ Обработка голосований
+            if callback_data.startswith("vote_"):
+                reply = handle_vote_callback(user_id, callback_data, chat_id)
+            else:
+                reply = handle_callback(user_id, callback_data)
+
             if reply and chat_id:
                 if isinstance(reply, dict):
                     api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
@@ -106,6 +129,7 @@ def webhook():
         user_id = sender.get("user_id")
         username = sender.get("name", "Пользователь")
         fingerprint = data.get("fingerprint")
+        message_id = body.get("mid")  # ⬅️ ID сообщения для удаления
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
@@ -128,8 +152,16 @@ def webhook():
             reply = cmd_achievements(user_id)
         elif text.startswith("/прогресс"):
             reply = cmd_progress(user_id)
+        elif text.startswith("/голосование "):
+            # ⬅️ НОВОЕ: Создание голосования
+            question = text.split(maxsplit=1)[1].strip()
+            reply = cmd_vote(user_id, question)
+        elif text.startswith("/результат"):
+            # ⬅️ НОВОЕ: Просмотр результатов голосования
+            reply = cmd_vote_results()
         else:
-            reply = on_message(user_id, text, fingerprint, api_send_func=api_send, chat_id=chat_id)
+            reply = on_message(user_id, text, fingerprint, message_id=message_id,
+                               api_send_func=api_send, api_delete_func=api_delete, chat_id=chat_id)
 
         if reply:
             if isinstance(reply, dict):
