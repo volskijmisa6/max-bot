@@ -16,13 +16,25 @@ RANKS = {
     "member":       {"name": "Участник",          "days": 3,    "xp": 50,     "invites": 0,   "rep": 0,    "salary": 0,    "vote": False},
     "activist":     {"name": "Активист",          "days": 7,    "xp": 200,    "invites": 2,   "rep": 50,   "salary": 5,    "vote": False},
     "jr_mod":       {"name": "Мл. модератор",     "days": 14,   "xp": 500,    "invites": 5,   "rep": 80,   "salary": 15,   "vote": False},
-    "mod":          {"name": "Модератор",         "days": 30,   "xp": 1500,   "invites": 10,  "rep": 90,   "salary": 35,   "vote": False},
-    "sr_mod":       {"name": "Ст. модератор",     "days": 60,   "xp": 4000,   "invites": 20,  "rep": 95,   "salary": 70,   "vote": False},
+    "mod":          {"name": "Модератор",         "days": 30,   "xp": 1500,   "invites": 10,  "rep": 90,   "salary": 35,   "vote": True},
+    "sr_mod":       {"name": "Ст. модератор",     "days": 60,   "xp": 4000,   "invites": 20,  "rep": 95,   "salary": 70,   "vote": True},
     "admin":        {"name": "Администратор",     "days": 90,   "xp": 10000,  "invites": 40,  "rep": 98,   "salary": 150,  "vote": True},
     "head_admin":   {"name": "Главный админ",     "days": 180,  "xp": 25000,  "invites": 80,  "rep": 100,  "salary": 300,  "vote": True},
 }
 
 RANK_ORDER = ["newbie", "member", "activist", "jr_mod", "mod", "sr_mod", "admin", "head_admin"]
+
+# ⬇️ НОВОЕ: Ранги, для которых требуется голосование модераторов
+RANKS_REQUIRING_VOTE = ["mod", "sr_mod", "admin", "head_admin"]
+
+# ⬇️ НОВОЕ: Настройки голосования
+VOTE_SETTINGS = {
+    "duration_hours": 24,        # Длительность голосования
+    "threshold": 0.67,           # Нужно 2/3 голосов "за"
+    "quorum": 0.5,               # Должно проголосовать минимум 50% модераторов
+    "cooldown_days": 7,          # Кулдаун после отказа
+    "min_voters": 2,             # Минимум голосующих (если модераторов меньше 4)
+}
 
 # Лимиты должностей
 RANK_LIMITS = {

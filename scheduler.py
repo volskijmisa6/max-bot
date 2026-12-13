@@ -1,19 +1,38 @@
-import threading
+import schedule
 import time
-from economy import pay_salaries
+import threading
+import logging
+from datetime import datetime
+from database import get_all_active_votes, parse_datetime
+from handlers import finalize_promotion_vote
 
-def start_scheduler(api_send):
-    """Раз в сутки начисляет зарплаты."""
-    def loop():
+logger = logging.getLogger(__name__)
+
+
+def check_expired_votes(api_send_func):
+    """Проверяет и завершает истёкшие голосования."""
+    try:
+        votes = get_all_active_votes()
+        now = datetime.now()
+
+        for vote in votes:
+            ends_at = parse_datetime(vote["ends_at"])
+            if ends_at and ends_at <= now:
+                logger.info(f"[SCHEDULER] Завершаю голосование #{vote['id']} (истекло)")
+                finalize_promotion_vote(vote["id"], api_send_func=api_send_func, chat_id=None)
+    except Exception as e:
+        logger.error(f"[SCHEDULER] Ошибка при проверке голосований: {e}")
+
+
+def start_scheduler(api_send_func):
+    """Запускает планировщик фоновых задач."""
+    schedule.every(10).minutes.do(check_expired_votes, api_send_func)
+
+    def run_scheduler():
         while True:
-            time.sleep(24 * 3600)
-            paid = pay_salaries()
-            if paid:
-                lines = ["💼 **Зарплата начислена:**"]
-                for uid, amount in paid[:10]:
-                    lines.append(f"• {uid}: +{amount}")
-                if len(paid) > 10:
-                    lines.append(f"... и ещё {len(paid) - 10} человек")
-                api_send("\n".join(lines))
-    t = threading.Thread(target=loop, daemon=True)
-    t.start()
+            schedule.run_pending()
+            time.sleep(30)
+
+    thread = threading.Thread(target=run_scheduler, daemon=True)
+    thread.start()
+    logger.info("[SCHEDULER] Планировщик запущен (проверка голосований каждые 10 минут)")

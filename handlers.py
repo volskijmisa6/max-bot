@@ -1,10 +1,11 @@
-from database import get_user, ensure_user, add_balance, spend, add_xp, set_role, add_permission, save_message, \
-    parse_datetime, get_conn, add_reputation
+from database import (get_user, ensure_user, add_balance, spend, add_xp, set_role,
+                      add_permission, save_message, parse_datetime, get_conn, add_reputation,
+                      cast_promotion_vote, get_vote_results, close_vote, set_promotion_cooldown)
 from economy import try_promote, buy_specialization
 from achievements import check_achievements, ACHIEVEMENTS
 from antifarm import AntiFarm
 from profanity import check_profanity, get_penalty
-from config import RANKS, SPECIALIZATIONS, RANK_ORDER
+from config import RANKS, SPECIALIZATIONS, RANK_ORDER, VOTE_SETTINGS
 from datetime import datetime, timedelta
 
 antifarm = AntiFarm()
@@ -44,7 +45,7 @@ def cmd_shop(user_id):
         can_buy = user_rank_index >= min_rank_index and user["balance"] >= spec["price"]
         has_spec = spec_id in (user["specializations"] or "").split(",")
         status = "✅" if has_spec else (f"💎 {spec['price']}" if can_buy else "🔒")
-        buttons.append([{"type": "callback", "text": f"{spec['icon']} {spec['name']} — {status}",
+        buttons.append([{"type": "callback", "text": f"{spec['icon']} **{spec['name']}** — {status}",
                          "payload": f"shop_info_{spec_id}"}])
     buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
@@ -55,6 +56,7 @@ def cmd_buy(user_id, item):
 
 
 def cmd_promote(user_id):
+    """Команда /повысить — возвращает сообщение или данные для голосования."""
     return try_promote(user_id)
 
 
@@ -106,14 +108,13 @@ def on_message(user_id, text, fingerprint=None, message_id=None, api_send_func=N
         penalty = get_penalty(severity)
         add_reputation(user_id, penalty["rep_penalty"])
 
-        # ⬇️ УДАЛЯЕМ МАТНОЕ СООБЩЕНИЕ
         if api_delete_func and message_id and chat_id:
             api_delete_func(chat_id, message_id)
 
         warning_text = f"""{penalty['message']}
 
 ⭐ Репутация: **{penalty['rep_penalty']}**
-🗑️ Сообщение удалено модератором
+🗑️ Сообщение удалено
 
 Будь вежливее в следующих сообщениях! 🙏"""
 
@@ -188,144 +189,110 @@ _{ach['desc']}_
     return response_text
 
 
-# ⬇️ НОВОЕ: СИСТЕМА ГОЛОСОВАНИЙ
+# ⬇️ НОВОЕ: Обработка голосования за повышение
 
-def cmd_vote(user_id, question):
-    """Создаёт новое голосование. Доступно только модераторам и выше."""
-    user = get_user(user_id)
-    user_rank_index = RANK_ORDER.index(user["rank"])
-    mod_index = RANK_ORDER.index("mod")
+def handle_promotion_vote(user_id, vote_id, choice, api_send_func=None):
+    """Обрабатывает голос модератора за/против повышения."""
+    vote_result = cast_promotion_vote(vote_id, user_id, choice)
 
-    if user_rank_index < mod_index:
-        return "❌ Создавать голосования могут только **Модераторы** и выше!"
+    if not vote_result:
+        return "❌ Ты уже проголосовал в этом голосовании"
 
-    # Закрываем предыдущее активное голосование, если есть
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE votes SET status='closed' WHERE status='active'")
-
-            # Создаём новое голосование (действует 24 часа)
-            ends_at = datetime.now() + timedelta(hours=24)
-            cur.execute("""
-                INSERT INTO votes (candidate_id, rank, started_at, ends_at, status)
-                VALUES (%s, %s, %s, %s, 'active')
-                RETURNING id
-            """, (str(user_id), question, datetime.now(), ends_at))
-            vote_id = cur.fetchone()["id"]
-
-    text = f"""🗳️ **Новое голосование!**
-
-📝 **Вопрос:** {question}
-
-👤 Автор: {user['username']}
-⏰ Голосование действует 24 часа
-
-Выбери свой вариант:"""
-
-    buttons = [
-        [{"type": "callback", "text": "✅ За", "payload": f"vote_yes_{vote_id}"}],
-        [{"type": "callback", "text": "❌ Против", "payload": f"vote_no_{vote_id}"}],
-        [{"type": "callback", "text": "🤷 Воздержался", "payload": f"vote_abstain_{vote_id}"}]
-    ]
-
-    return {"text": text, "buttons": buttons}
+    choice_name = "✅ ЗА" if choice == "yes" else "❌ ПРОТИВ"
+    return f"✅ Твой голос ({choice_name}) учтён. Спасибо за участие!"
 
 
-def handle_vote_callback(user_id, callback_data, chat_id):
-    """Обрабатывает нажатие кнопок голосования."""
-    # Парсим: vote_yes_123, vote_no_123, vote_abstain_123
-    parts = callback_data.split("_")
-    if len(parts) != 3:
-        return "❌ Некорректные данные голосования"
-
-    _, choice, vote_id = parts
-
-    try:
-        vote_id = int(vote_id)
-    except ValueError:
-        return "❌ Ошибка ID голосования"
+def finalize_promotion_vote(vote_id, api_send_func=None, chat_id=None):
+    """Завершает голосование и обрабатывает результат."""
+    from database import get_all_active_votes, get_voters_for_promotion
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Проверяем, активно ли голосование
             cur.execute("SELECT * FROM votes WHERE id=%s", (vote_id,))
             vote = cur.fetchone()
 
-            if not vote:
-                return "❌ Голосование не найдено"
+            if not vote or vote["status"] != "active":
+                return None
 
-            if vote["status"] != "active":
-                return "❌ Это голосование уже завершено"
+            candidate_id = vote["candidate_id"]
+            target_rank = vote["target_rank"]
 
-            if parse_datetime(vote["ends_at"]) < datetime.now():
-                cur.execute("UPDATE votes SET status='closed' WHERE id=%s", (vote_id,))
-                return "❌ Время голосования истекло"
+            yes_count, no_count, total = get_vote_results(vote_id)
+            voters = get_voters_for_promotion()
+            total_voters = len(voters)
 
-            # Проверяем, голосовал ли уже этот пользователь
-            cur.execute("SELECT choice FROM vote_ballots WHERE vote_id=%s AND voter_id=%s", (vote_id, str(user_id)))
-            existing = cur.fetchone()
+            # Исключаем самого кандидата из числа голосующих, если он модератор
+            if any(v["user_id"] == str(candidate_id) for v in voters):
+                total_voters -= 1
 
-            if existing:
-                old_choice = existing["choice"]
-                if old_choice == choice:
-                    return "❌ Ты уже проголосовал за этот вариант"
-                # Меняем голос
-                cur.execute("UPDATE vote_ballots SET choice=%s WHERE vote_id=%s AND voter_id=%s",
-                            (choice, vote_id, str(user_id)))
-                choice_name = {"yes": "✅ За", "no": "❌ Против", "abstain": "🤷 Воздержался"}[choice]
-                return f"🔄 Ты изменил свой голос на **{choice_name}**"
+            threshold = VOTE_SETTINGS["threshold"]
+            quorum = VOTE_SETTINGS["quorum"]
+
+            # Условия принятия:
+            # 1. Проголосовало >= 50% модераторов
+            # 2. Из них >= 2/3 проголосовали "за"
+            quorum_met = total >= total_voters * quorum if total_voters > 0 else False
+            threshold_met = (yes_count / total >= threshold) if total > 0 else False
+
+            candidate = get_user(candidate_id)
+            candidate_name = candidate["username"] if candidate else "Неизвестный"
+            rank_name = RANKS[target_rank]["name"]
+
+            if quorum_met and threshold_met:
+                # ✅ ПОВЫШЕНИЕ
+                set_role(candidate_id, target_rank)
+                close_vote(vote_id, "approved")
+
+                result_text = f"""🎉 **Голосование завершено!**
+
+👤 Кандидат: **{candidate_name}**
+🏅 Новый ранг: **{rank_name}**
+
+📊 Результаты:
+✅ За: {yes_count}
+❌ Против: {no_count}
+👥 Проголосовало: {total}/{total_voters}
+
+✅ **Решение: ПОВЫШЕН!** Поздравляем! 🎊"""
+
+                # Уведомляем кандидата
+                if api_send_func and chat_id:
+                    api_send_func(chat_id, result_text)
+
+                return result_text
             else:
-                # Новый голос
-                cur.execute("INSERT INTO vote_ballots (vote_id, voter_id, choice) VALUES (%s, %s, %s)",
-                            (vote_id, str(user_id), choice))
-                choice_name = {"yes": "✅ За", "no": "❌ Против", "abstain": "🤷 Воздержался"}[choice]
-                return f"✅ Твой голос **{choice_name}** учтён!"
+                # ❌ ОТКАЗ
+                close_vote(vote_id, "rejected")
 
+                # Устанавливаем кулдаун
+                cooldown_until = datetime.now() + timedelta(days=VOTE_SETTINGS["cooldown_days"])
+                set_promotion_cooldown(candidate_id, cooldown_until)
 
-def cmd_vote_results():
-    """Показывает результаты текущего голосования."""
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM votes WHERE status='active' ORDER BY started_at DESC LIMIT 1")
-            vote = cur.fetchone()
+                reason = ""
+                if not quorum_met:
+                    reason = f"Не достигнут кворум (проголосовало {total}/{total_voters}, нужно {int(total_voters * quorum) + 1})"
+                else:
+                    percent = (yes_count / total * 100) if total > 0 else 0
+                    reason = f"Недостаточно голосов 'За' ({percent:.0f}%, нужно {int(threshold * 100)}%)"
 
-            if not vote:
-                return "📭 Сейчас нет активных голосований"
+                result_text = f"""📋 **Голосование завершено**
 
-            vote_id = vote["id"]
-            question = vote["rank"]  # Используем поле rank как текст вопроса
-            ends_at = parse_datetime(vote["ends_at"])
+👤 Кандидат: **{candidate_name}**
+🏅 Запрашиваемый ранг: **{rank_name}**
 
-            # Считаем голоса
-            cur.execute("""
-                SELECT choice, COUNT(*) AS count 
-                FROM vote_ballots 
-                WHERE vote_id=%s 
-                GROUP BY choice
-            """, (vote_id,))
-            results = {row["choice"]: row["count"] for row in cur.fetchall()}
+📊 Результаты:
+✅ За: {yes_count}
+❌ Против: {no_count}
+👥 Проголосовало: {total}/{total_voters}
 
-            yes_count = results.get("yes", 0)
-            no_count = results.get("no", 0)
-            abstain_count = results.get("abstain", 0)
-            total = yes_count + no_count + abstain_count
+❌ **Решение: ОТКАЗАНО**
+📝 Причина: {reason}
+⏳ Повторная подача через {VOTE_SETTINGS['cooldown_days']} дней"""
 
-            time_left = ends_at - datetime.now()
-            hours_left = int(time_left.total_seconds() // 3600)
-            minutes_left = int((time_left.total_seconds() % 3600) // 60)
+                if api_send_func and chat_id:
+                    api_send_func(chat_id, result_text)
 
-            text = f"""📊 **Результаты голосования**
-
-📝 **Вопрос:** {question}
-
-✅ **За:** {yes_count}
-❌ **Против:** {no_count}
-🤷 **Воздержались:** {abstain_count}
-
-👥 Всего проголосовало: **{total}**
-⏰ Осталось времени: **{hours_left}ч {minutes_left}мин**"""
-
-            return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+                return result_text
 
 
 def handle_callback(user_id, callback_data):
