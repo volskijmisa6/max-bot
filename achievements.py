@@ -52,7 +52,7 @@ ACHIEVEMENTS = {
 
 
 def get_user_stats(user_id):
-    """Собирает статистику пользователя."""
+    # ⬇️ ИСПРАВЛЕНО: PostgreSQL синтаксис
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -87,7 +87,6 @@ def get_user_stats(user_id):
 
 
 def check_achievements(user_id):
-    """Проверяет все достижения и выдаёт новые."""
     user = get_user(user_id)
     stats = get_user_stats(user_id)
     unlocked = set((user["achievements"] or "").split(",")) - {""}
@@ -105,7 +104,6 @@ def check_achievements(user_id):
 
 
 def unlock_achievement(user_id, key, ach):
-    """Выдаёт достижение и награду."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT achievements FROM users WHERE user_id=%s", (str(user_id),))

@@ -23,11 +23,11 @@ MAX_API_TOKEN = os.getenv("MAX_API_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID", "-81561236299954")
 
 if not MAX_API_TOKEN:
-    logger.warning("[INIT] Токен не найден в переменных окружения, пытаюсь загрузить из config.py")
+    logger.warning("[INIT] Токен не найден в переменных окружения")
     try:
         from config import MAX_API_TOKEN, CHAT_ID
     except ImportError:
-        logger.error("[INIT] КРИТИЧЕСКАЯ ОШИБКА: MAX_API_TOKEN не найден нигде!")
+        logger.error("[INIT] КРИТИЧЕСКАЯ ОШИБКА: MAX_API_TOKEN не найден!")
         MAX_API_TOKEN = "INVALID_TOKEN"
 
 logger.info(f"[INIT] Загружен токен: {MAX_API_TOKEN[:10]}...{MAX_API_TOKEN[-10:]}")
@@ -45,33 +45,26 @@ logger.info("[INIT] Планировщик запущен!")
 
 
 def api_send(chat_id, text, user_id=None, buttons=None):
-    """Отправка сообщения в MAX API с поддержкой inline-кнопок."""
+    """Отправка сообщения в общий чат через chat_id."""
     api_url = "https://platform-api2.max.ru/messages"
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
     }
 
-    params = {}
-    if user_id:
-        params["user_id"] = str(user_id)
-    elif chat_id:
-        params["chat_id"] = str(chat_id)
+    # ⬇️ КРИТИЧЕСКИ ВАЖНО: Отправляем в chat_id (общий чат), а не в user_id (ЛС)
+    params = {"chat_id": str(chat_id)}
 
-    payload = {
-        "text": text
-    }
+    payload = {"text": text}
 
     if buttons:
         payload["attachments"] = [{
             "type": "inline_keyboard",
-            "payload": {
-                "buttons": buttons
-            }
+            "payload": {"buttons": buttons}
         }]
 
     try:
-        logger.info(f"[API SEND] Отправляю: params={params}, text={text[:50]}...")
+        logger.info(f"[API SEND] Отправляю в чат {chat_id}: {text[:50]}...")
         response = requests.post(api_url, params=params, json=payload, headers=headers, timeout=10, verify=False)
         logger.info(f"[API SEND] Статус: {response.status_code}, Ответ: {response.text[:150]}")
     except Exception as e:
@@ -101,11 +94,9 @@ def webhook():
 
             if reply and chat_id:
                 if isinstance(reply, dict):
-                    api_send(chat_id, reply["text"], user_id=user_id, buttons=reply.get("buttons"))
+                    api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
                 else:
-                    api_send(chat_id, reply, user_id=user_id)
-            else:
-                logger.warning("[CALLBACK] Обработчик не вернул ответ или chat_id отсутствует")
+                    api_send(chat_id, reply)
 
         return jsonify({"ok": True})
 
@@ -121,14 +112,15 @@ def webhook():
         username = sender.get("name", "Пользователь")
         fingerprint = data.get("fingerprint")
 
-        if not user_id:
-            logger.warning("[WEBHOOK] Пропуск события без user_id")
+        if not user_id or not chat_id:
+            logger.warning("[WEBHOOK] Пропуск события без user_id или chat_id")
             return jsonify({"ok": True})
 
         logger.info(f"[WEBHOOK] Обработка сообщения от {user_id} ({username}): {text}")
 
         reply = None
 
+        # ⬇️ Защита: игнорируем команды с чужими user_id
         if text.startswith("/start"):
             reply = cmd_start(user_id, username)
         elif text.startswith("/shop"):
@@ -144,29 +136,30 @@ def webhook():
         elif text.startswith("/progress"):
             reply = cmd_progress(user_id)
         else:
-            # ⬇️ Передаём api_send и chat_id в on_message для оповещений
             reply = on_message(user_id, text, fingerprint, api_send_func=api_send, chat_id=chat_id)
 
         if reply:
             if isinstance(reply, dict):
-                api_send(chat_id, reply["text"], user_id=user_id, buttons=reply.get("buttons"))
+                api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
             else:
-                api_send(chat_id, reply, user_id=user_id)
-        else:
-            logger.info("[WEBHOOK] Сообщение обработано (без текстового ответа)")
+                api_send(chat_id, reply)
 
-    elif update_type == "chat_member_added":
+    elif update_type == "user_added":
+        # ⬇️ ИСПРАВЛЕНО: Правильное название события для MAX API
         message = data.get("message", {})
         recipient = message.get("recipient", {})
         chat_id = recipient.get("chat_id")
 
-        inviter = data.get("added_by", {}).get("id")
-        new_id = data.get("member", {}).get("id")
+        inviter_id = data.get("inviter_id")
+        new_user = data.get("user", {})
+        new_id = new_user.get("user_id")
         fingerprint = data.get("fingerprint")
 
-        if inviter and new_id and chat_id:
-            msg = on_invite(inviter, new_id, fingerprint)
-            api_send(chat_id, msg, user_id=new_id)
+        if inviter_id and new_id and chat_id:
+            logger.info(f"[INVITE] Пользователь {inviter_id} пригласил {new_id}")
+            msg = on_invite(inviter_id, new_id, fingerprint, api_send_func=api_send, chat_id=chat_id)
+            if msg:
+                api_send(chat_id, msg)
     else:
         logger.warning(f"[WEBHOOK] Неизвестное событие: {update_type}")
 

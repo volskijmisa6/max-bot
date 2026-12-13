@@ -53,6 +53,7 @@ class AntiFarm:
                 cur.execute("INSERT INTO antifarm_log (user_id, action) VALUES (%s, %s)", (str(user_id), action))
 
     def get_message_xp(self, user_id, text):
+        # ⬇️ ИСПРАВЛЕНО: PostgreSQL синтаксис вместо SQLite
         with get_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("""

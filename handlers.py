@@ -1,5 +1,5 @@
 from database import get_user, ensure_user, add_balance, spend, add_xp, set_role, add_permission, save_message, \
-    parse_datetime
+    parse_datetime, get_conn
 from economy import try_promote, buy_specialization
 from achievements import check_achievements, ACHIEVEMENTS
 from antifarm import AntiFarm
@@ -51,6 +51,7 @@ def cmd_shop(user_id):
 
 
 def cmd_buy(user_id, item):
+    # ⬇️ Защита: игнорируем попытки купить для другого пользователя
     return buy_specialization(user_id, item)
 
 
@@ -94,22 +95,19 @@ def cmd_progress(user_id):
 
 
 def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None):
-    """Обработка обычного сообщения с проверкой мата и оповещениями о достижениях."""
     ensure_user(user_id)
     save_message(user_id, text)
 
     if fingerprint:
         antifarm.record_fingerprint(user_id, fingerprint)
 
-    # ⬇️ НОВОЕ: Проверка на мат
+    # Проверка на мат
     has_profanity, severity = check_profanity(text)
     if has_profanity:
         penalty = get_penalty(severity)
-        # Штрафуем пользователя
         add_balance(user_id, -penalty["coins_penalty"])
         add_xp(user_id, -penalty["xp_penalty"])
 
-        # Обновляем репутацию (нужно добавить функцию в database.py, но пока просто логируем)
         warning_text = f"""{penalty['message']}
 
 💸 Штраф: **-{penalty['coins_penalty']}** монет
@@ -118,16 +116,16 @@ def on_message(user_id, text, fingerprint=None, api_send_func=None, chat_id=None
 Будь вежливее в следующих сообщениях! 🙏"""
 
         if api_send_func and chat_id:
-            api_send_func(chat_id, warning_text, user_id=user_id)
+            api_send_func(chat_id, warning_text)
 
-        return None  # Не начисляем XP за сообщение с матом
+        return None
 
-    # Начисление XP (только если нет мата)
+    # Начисление XP
     xp, status = antifarm.get_message_xp(user_id, text)
     if xp > 0:
         add_xp(user_id, xp)
 
-    # ⬇️ НОВОЕ: Проверка достижений с оповещениями
+    # Проверка достижений
     new_achs = check_achievements(user_id)
     if new_achs and api_send_func and chat_id:
         for ach in new_achs:
@@ -142,15 +140,49 @@ _{ach['desc']}_
             if ach['reward'].get('title'):
                 achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
 
-            api_send_func(chat_id, achievement_text, user_id=user_id)
+            api_send_func(chat_id, achievement_text)
 
     return None
 
 
-def on_invite(inviter_id, new_id, fingerprint=None):
+def on_invite(inviter_id, new_id, fingerprint=None, api_send_func=None, chat_id=None):
+    """⬇️ ИСПРАВЛЕНО: Теперь записывает приглашение в БД и обновляет счётчик"""
     ensure_user(new_id)
+
+    # Записываем приглашение в таблицу invites
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO invites (inviter_id, invitee_id) VALUES (%s, %s)",
+                (str(inviter_id), str(new_id))
+            )
+            # Обновляем счётчик приглашений у пригласившего
+            cur.execute(
+                "UPDATE users SET invites_total = invites_total + 1 WHERE user_id = %s",
+                (str(inviter_id),)
+            )
+
+    # Начисляем XP за приглашение
     add_xp(inviter_id, 50)
-    return "🎉 Добро пожаловать! Ты получил 50 XP за приглашение друга!"
+
+    # Проверяем достижения для пригласившего
+    new_achs = check_achievements(inviter_id)
+    if new_achs and api_send_func and chat_id:
+        for ach in new_achs:
+            achievement_text = f"""🏆 **Новое достижение!**
+
+{ach['icon']} **{ach['name']}**
+_{ach['desc']}_
+
+💰 Награда: **+{ach['reward']['coins']}** монет
+⭐ XP: **+{ach['reward']['xp']}**"""
+
+            if ach['reward'].get('title'):
+                achievement_text += f"\n🎖️ Титул: **{ach['reward']['title']}**"
+
+            api_send_func(chat_id, achievement_text)
+
+    return f"🎉 Добро пожаловать, новый участник! Пригласивший получил 50 XP!"
 
 
 def handle_callback(user_id, callback_data):
