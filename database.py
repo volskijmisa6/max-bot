@@ -47,6 +47,13 @@ def init_db():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(chat_id, inviter_id, invitee_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS bot_owners (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL UNIQUE,
+                    owner_id TEXT NOT NULL,
+                    assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
             """)
 
 
@@ -132,7 +139,6 @@ def update_decor(chat_id, user_id, decor_type, decor_value):
 
 
 def record_message_and_rep(chat_id, user_id):
-    """Начисляет репутацию за сообщение с учётом лимитов и восстанавливает репутацию замученным."""
     from config import ECONOMY, MUTE_SETTINGS, ANTIFARM
     today = datetime.now().date().isoformat()
     now = datetime.now()
@@ -153,13 +159,12 @@ def record_message_and_rep(chat_id, user_id):
                         WHERE chat_id=%s AND user_id=%s
                     """, (new_rep, now, str(chat_id), str(user_id)))
 
-                    # Автоснятие мута
                     if new_rep >= MUTE_SETTINGS["unmute_rep_threshold"]:
                         cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s",
                                     (str(chat_id), str(user_id)))
                         return "unmuted"
 
-            # 2. Начисление репутации за сообщение (если не в муте)
+            # 2. Начисление репутации за сообщение
             if not user["mute_until"] or parse_datetime(user["mute_until"]) <= now:
                 if user["last_message_at"]:
                     last_msg = parse_datetime(user["last_message_at"])
@@ -178,7 +183,6 @@ def record_message_and_rep(chat_id, user_id):
                     cur.execute("UPDATE users SET last_message_at = %s WHERE chat_id=%s AND user_id=%s",
                                 (now, str(chat_id), str(user_id)))
 
-            # Сброс дневного счётчика
             if user.get("last_daily_claim") != today:
                 cur.execute(
                     "UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s",
@@ -188,7 +192,6 @@ def record_message_and_rep(chat_id, user_id):
 
 
 def check_auto_mute(chat_id, user_id):
-    """Проверяет, нужно ли автоматически замутить пользователя."""
     from config import MUTE_SETTINGS
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -218,3 +221,27 @@ def has_perm(chat_id, user_id, perm):
     if not user: return False
     rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
     return perm in rank_data["perms"]
+
+
+# ⬇️ ДОБАВЛЕНО: Функции для владельца бота
+def get_bot_owner(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT owner_id FROM bot_owners WHERE chat_id=%s", (str(chat_id),))
+            result = cur.fetchone()
+            return result["owner_id"] if result else None
+
+
+def set_bot_owner(chat_id, owner_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO bot_owners (chat_id, owner_id) 
+                VALUES (%s, %s)
+                ON CONFLICT (chat_id) DO UPDATE SET owner_id = %s
+            """, (str(chat_id), str(owner_id), str(owner_id)))
+
+
+def is_bot_owner(user_id, chat_id):
+    owner_id = get_bot_owner(chat_id)
+    return owner_id == str(user_id)
