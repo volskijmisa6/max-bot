@@ -1,4 +1,4 @@
-from database import get_conn, get_user, parse_datetime
+from database import get_user, parse_datetime
 from datetime import datetime
 from config import RANK_ORDER
 
@@ -28,37 +28,18 @@ ACHIEVEMENTS = {
 
 
 def get_user_stats(chat_id, user_id):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""
-                SELECT COUNT(*) AS messages_total,
-                       SUM(CASE WHEN EXTRACT(HOUR FROM created_at) BETWEEN 2 AND 4 THEN 1 ELSE 0 END) AS night_msgs
-                FROM messages WHERE chat_id=%s AND user_id=%s
-            """, (str(chat_id), str(user_id)))
-            row = cur.fetchone()
+    """Собирает статистику пользователя из таблицы users."""
+    user = get_user(chat_id, user_id)
 
-            user = get_user(chat_id, user_id)
-
-            cur.execute("SELECT COUNT(*) AS count FROM invites WHERE chat_id=%s AND inviter_id=%s",
-                        (str(chat_id), str(user_id)))
-            invites = cur.fetchone()["count"]
-
-            cur.execute("""
-                SELECT COUNT(*) AS count FROM invites i
-                JOIN users u ON u.chat_id = i.chat_id AND u.user_id = i.invitee_id
-                WHERE i.chat_id=%s AND i.inviter_id=%s AND u.rank IN ('activist','jr_mod','mod','sr_mod','admin','head_admin')
-            """, (str(chat_id), str(user_id)))
-            mentees = cur.fetchone()["count"]
-
-            return {
-                "messages_total": row["messages_total"] or 0,
-                "invites_total": invites,
-                "mentees_activated": mentees,
-                "days_in_chat": (datetime.now() - parse_datetime(user["joined_at"])).days,
-                "login_streak": user["login_streak"],
-                "night_messages": row["night_msgs"] or 0,
-                "rank_index": RANK_ORDER.index(user["rank"]),
-            }
+    return {
+        "messages_total": user.get("messages_total", 0) or 0,
+        "invites_total": user.get("invites_total", 0) or 0,
+        "mentees_activated": 0,  # Упрощено: пока не отслеживаем
+        "days_in_chat": (datetime.now() - parse_datetime(user["joined_at"])).days,
+        "login_streak": user.get("login_streak", 0) or 0,
+        "night_messages": user.get("night_messages", 0) or 0,
+        "rank_index": RANK_ORDER.index(user["rank"]),
+    }
 
 
 def check_achievements(chat_id, user_id):
@@ -79,6 +60,7 @@ def check_achievements(chat_id, user_id):
 
 
 def unlock_achievement(chat_id, user_id, key, ach):
+    from database import get_conn, add_balance, add_xp
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT achievements FROM users WHERE chat_id=%s AND user_id=%s",
@@ -87,7 +69,10 @@ def unlock_achievement(chat_id, user_id, key, ach):
             achs = set((row["achievements"] or "").split(",")) - {""}
             achs.add(key)
             cur.execute("""
-                UPDATE users SET achievements=%s, balance=balance+%s, xp=xp+%s, title=%s 
+                UPDATE users SET achievements=%s, title=%s 
                 WHERE chat_id=%s AND user_id=%s
-            """, (",".join(achs), ach["reward"]["coins"], ach["reward"]["xp"],
-                  ach["reward"].get("title", ""), str(chat_id), str(user_id)))
+            """, (",".join(achs), ach["reward"].get("title", ""), str(chat_id), str(user_id)))
+
+    # Начисляем награды
+    add_balance(chat_id, user_id, ach["reward"]["coins"])
+    add_xp(chat_id, user_id, ach["reward"]["xp"])

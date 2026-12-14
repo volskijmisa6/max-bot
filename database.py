@@ -21,135 +21,57 @@ def parse_datetime(value):
 def init_db():
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # ⬇️ КРИТИЧЕСКИ ВАЖНО: chat_id теперь часть первичного ключа
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS users (
-                    chat_id             TEXT NOT NULL,
-                    user_id             TEXT NOT NULL,
-                    username            TEXT,
-                    balance             INTEGER DEFAULT 0,
-                    rank                TEXT DEFAULT 'newbie',
-                    rank_since          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    specializations     TEXT DEFAULT '',
-                    permissions         TEXT DEFAULT '',
-                    xp                  INTEGER DEFAULT 0,
-                    reputation          INTEGER DEFAULT 50,
-                    invites_total       INTEGER DEFAULT 0,
-                    last_active         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    achievements        TEXT DEFAULT '',
-                    title               TEXT DEFAULT '',
-                    login_streak        INTEGER DEFAULT 0,
-                    helps_given         INTEGER DEFAULT 0,
-                    joined_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    promotion_cooldown  TIMESTAMP,
+                    chat_id TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT, balance INTEGER DEFAULT 0,
+                    rank TEXT DEFAULT 'newbie', rank_since TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    specializations TEXT DEFAULT '', permissions TEXT DEFAULT '', xp INTEGER DEFAULT 0,
+                    reputation INTEGER DEFAULT 50, invites_total INTEGER DEFAULT 0,
+                    achievements TEXT DEFAULT '', title TEXT DEFAULT '',
+                    messages_total INTEGER DEFAULT 0, night_messages INTEGER DEFAULT 0,
+                    last_message_at TIMESTAMP, daily_xp INTEGER DEFAULT 0, daily_coins INTEGER DEFAULT 0,
+                    last_reset_date TEXT DEFAULT '',
+                    joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, promotion_cooldown TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS invites (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    inviter_id TEXT,
-                    invitee_id TEXT,
-                    rewarded INTEGER DEFAULT 1,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-
-                CREATE TABLE IF NOT EXISTS messages (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    user_id TEXT,
-                    text TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-
-                CREATE TABLE IF NOT EXISTS rep_log (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    user_id TEXT,
-                    delta INTEGER,
-                    reason TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    id SERIAL PRIMARY KEY, chat_id TEXT NOT NULL, inviter_id TEXT, invitee_id TEXT,
+                    rewarded INTEGER DEFAULT 1, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
 
                 CREATE TABLE IF NOT EXISTS votes (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    candidate_id TEXT,
-                    target_rank TEXT,
-                    started_at TIMESTAMP,
-                    ends_at TIMESTAMP,
-                    status TEXT DEFAULT 'active',
-                    result TEXT
+                    id SERIAL PRIMARY KEY, chat_id TEXT NOT NULL, candidate_id TEXT,
+                    target_rank TEXT, started_at TIMESTAMP, ends_at TIMESTAMP,
+                    status TEXT DEFAULT 'active', result TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS vote_ballots (
-                    vote_id INTEGER,
-                    voter_id TEXT,
-                    choice TEXT,
+                    vote_id INTEGER, voter_id TEXT, choice TEXT,
                     voted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(vote_id, voter_id)
                 );
 
-                CREATE TABLE IF NOT EXISTS antifarm_log (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    user_id TEXT,
-                    action TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-
-                CREATE TABLE IF NOT EXISTS daily_limits (
-                    chat_id TEXT NOT NULL,
-                    user_id TEXT,
-                    date TEXT,
-                    xp_earned INTEGER DEFAULT 0,
-                    coins_earned INTEGER DEFAULT 0,
-                    UNIQUE(chat_id, user_id, date)
-                );
-
-                CREATE TABLE IF NOT EXISTS device_fingerprints (
-                    chat_id TEXT NOT NULL,
-                    user_id TEXT,
-                    fingerprint TEXT,
-                    UNIQUE(chat_id, user_id, fingerprint)
-                );
-
                 CREATE TABLE IF NOT EXISTS bot_owners (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL UNIQUE,
-                    owner_id TEXT NOT NULL,
+                    id SERIAL PRIMARY KEY, chat_id TEXT NOT NULL UNIQUE, owner_id TEXT NOT NULL,
                     assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
 
                 CREATE TABLE IF NOT EXISTS bot_settings (
-                    chat_id TEXT PRIMARY KEY,
-                    profanity_filter BOOLEAN DEFAULT TRUE,
-                    welcome_message BOOLEAN DEFAULT TRUE,
-                    xp_system BOOLEAN DEFAULT TRUE,
-                    auto_moderation BOOLEAN DEFAULT TRUE,
-                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    chat_id TEXT PRIMARY KEY, profanity_filter BOOLEAN DEFAULT TRUE,
+                    welcome_message BOOLEAN DEFAULT TRUE, xp_system BOOLEAN DEFAULT TRUE,
+                    auto_moderation BOOLEAN DEFAULT TRUE, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
 
                 CREATE TABLE IF NOT EXISTS quizzes (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    creator_id TEXT NOT NULL,
-                    question TEXT,
-                    options TEXT,
-                    correct_answer INTEGER,
-                    started_at TIMESTAMP,
-                    ends_at TIMESTAMP,
-                    status TEXT DEFAULT 'active',
-                    winners TEXT DEFAULT ''
+                    id SERIAL PRIMARY KEY, chat_id TEXT NOT NULL, creator_id TEXT NOT NULL,
+                    question TEXT, options TEXT, correct_answer INTEGER, started_at TIMESTAMP,
+                    ends_at TIMESTAMP, status TEXT DEFAULT 'active', winners TEXT DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS quiz_answers (
-                    id SERIAL PRIMARY KEY,
-                    quiz_id INTEGER,
-                    user_id TEXT,
-                    answer INTEGER,
-                    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    UNIQUE(quiz_id, user_id)
+                    id SERIAL PRIMARY KEY, quiz_id INTEGER, user_id TEXT, answer INTEGER,
+                    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(quiz_id, user_id)
                 );
             """)
 
@@ -224,6 +146,8 @@ def add_permission(chat_id, user_id, perm):
         with conn.cursor() as cur:
             cur.execute("SELECT permissions FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             row = cur.fetchone()
+            if not row:
+                return
             perms = set((row["permissions"] or "").split(",")) - {""}
             perms.add(perm)
             cur.execute("UPDATE users SET permissions=%s WHERE chat_id=%s AND user_id=%s",
@@ -231,7 +155,6 @@ def add_permission(chat_id, user_id, perm):
 
 
 def has_permission(chat_id, user_id, perm):
-    """Проверяет, есть ли у пользователя разрешение."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT permissions FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
@@ -249,11 +172,89 @@ def get_all_users(chat_id):
             return cur.fetchall()
 
 
-def save_message(chat_id, user_id, text):
+def record_message(chat_id, user_id, is_night=False):
+    """Записывает факт сообщения: увеличивает счётчики и обновляет daily_xp."""
+    today = datetime.now().date().isoformat()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("INSERT INTO messages (chat_id, user_id, text) VALUES (%s, %s, %s)",
-                        (str(chat_id), str(user_id), text))
+            # Сбрасываем дневные лимиты, если новый день
+            cur.execute("SELECT last_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            if row and row["last_reset_date"] != today:
+                cur.execute("""
+                    UPDATE users SET daily_xp = 0, daily_coins = 0, last_reset_date = %s
+                    WHERE chat_id=%s AND user_id=%s
+                """, (today, str(chat_id), str(user_id)))
+
+            # Увеличиваем счётчики
+            if is_night:
+                cur.execute("""
+                    UPDATE users SET messages_total = messages_total + 1, 
+                                    night_messages = night_messages + 1,
+                                    last_message_at = CURRENT_TIMESTAMP
+                    WHERE chat_id=%s AND user_id=%s
+                """, (str(chat_id), str(user_id)))
+            else:
+                cur.execute("""
+                    UPDATE users SET messages_total = messages_total + 1,
+                                    last_message_at = CURRENT_TIMESTAMP
+                    WHERE chat_id=%s AND user_id=%s
+                """, (str(chat_id), str(user_id)))
+
+
+def check_daily_xp_cap(chat_id, user_id, xp_amount):
+    """Проверяет дневной лимит XP и возвращает реальное количество для начисления."""
+    from config import ANTIFARM
+    today = datetime.now().date().isoformat()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT daily_xp, last_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+
+            if not row:
+                return xp_amount
+
+            # Сбрасываем, если новый день
+            if row["last_reset_date"] != today:
+                cur.execute("""
+                    UPDATE users SET daily_xp = 0, last_reset_date = %s
+                    WHERE chat_id=%s AND user_id=%s
+                """, (today, str(chat_id), str(user_id)))
+                used_xp = 0
+            else:
+                used_xp = row["daily_xp"] or 0
+
+            allowed = max(0, ANTIFARM["daily_xp_cap"] - used_xp)
+            actual = min(xp_amount, allowed)
+
+            if actual > 0:
+                cur.execute("""
+                    UPDATE users SET daily_xp = daily_xp + %s
+                    WHERE chat_id=%s AND user_id=%s
+                """, (actual, str(chat_id), str(user_id)))
+
+            return actual
+
+
+def check_cooldown(chat_id, user_id):
+    """Проверяет кулдаун между сообщениями (30 секунд)."""
+    from config import ANTIFARM
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT last_message_at FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            if not row or not row["last_message_at"]:
+                return True, 0
+            last = parse_datetime(row["last_message_at"])
+            elapsed = (datetime.now() - last).total_seconds()
+            cd = ANTIFARM["message_xp_cd"]
+            if elapsed < cd:
+                return False, int(cd - elapsed)
+            return True, 0
 
 
 def get_voters_for_promotion(chat_id):
@@ -380,16 +381,10 @@ def get_chat_statistics(chat_id):
             total_users = cur.fetchone()["count"]
 
             cur.execute("""
-                SELECT COUNT(DISTINCT user_id) AS count
-                FROM messages WHERE chat_id=%s AND created_at > NOW() - INTERVAL '7 days'
+                SELECT COUNT(*) AS count FROM users 
+                WHERE chat_id=%s AND last_message_at > NOW() - INTERVAL '7 days'
             """, (str(chat_id),))
             active_week = cur.fetchone()["count"]
-
-            cur.execute("""
-                SELECT COUNT(*) AS count FROM messages 
-                WHERE chat_id=%s AND created_at > CURRENT_DATE
-            """, (str(chat_id),))
-            messages_today = cur.fetchone()["count"]
 
             cur.execute("""
                 SELECT user_id, username, xp, rank FROM users 
@@ -406,13 +401,10 @@ def get_chat_statistics(chat_id):
             return {
                 "total_users": total_users,
                 "active_week": active_week,
-                "messages_today": messages_today,
                 "top_xp": top_xp,
                 "top_invites": top_invites
             }
 
-
-# ⬇️ НОВОЕ: Функции для викторин
 
 def create_quiz(chat_id, creator_id, question, options, correct_answer, ends_at):
     with get_conn() as conn:
