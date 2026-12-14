@@ -172,6 +172,14 @@ def get_all_users(chat_id):
             return cur.fetchall()
 
 
+# ⬇️ ДОБАВЛЕНО: Функция-мост для совместимости со старым кодом
+def save_message(chat_id, user_id, text):
+    """Совместимость: записывает факт сообщения (текст больше не хранится для экономии места)."""
+    hour = datetime.now().hour
+    is_night = 2 <= hour <= 4
+    record_message(chat_id, user_id, is_night)
+
+
 def record_message(chat_id, user_id, is_night=False):
     """Записывает факт сообщения: увеличивает счётчики и обновляет daily_xp."""
     today = datetime.now().date().isoformat()
