@@ -43,11 +43,9 @@ def check_and_promote_rank(chat_id, user_id):
     current_rank = get_rank_data(user["rank"])
     current_id = current_rank["id"]
 
-    # Проверяем все следующие ранги
     for next_rank in RANKS[current_id + 1:]:
         if (user["invites_total"] >= next_rank["min_invites"] and
                 user["reputation"] >= next_rank["min_rep"]):
-            # Повышаем ранг
             set_rank(chat_id, user_id, next_rank["name"])
             return next_rank
 
@@ -141,7 +139,6 @@ def cmd_shop(chat_id, user_id):
 
 
 def cmd_decor_info(chat_id, user_id, item_id):
-    """Показывает информацию о предмете декора."""
     if item_id not in DECOR_SHOP:
         return "❌ Предмет не найдено"
 
@@ -226,7 +223,6 @@ def cmd_help(chat_id, user_id):
 • При репутации ниже **{MUTE_SETTINGS['auto_mute_threshold']}** — автоматический мут на **{MUTE_SETTINGS['auto_mute_duration_hours']} час**
 • Мут снимается автоматически при восстановлении репутации до **{MUTE_SETTINGS['unmute_rep_threshold']}**"""
 
-    # Добавляем команды для модераторов
     if has_perm(chat_id, user_id, "mute_1h"):
         text += """
 
@@ -235,7 +231,6 @@ def cmd_help(chat_id, user_id):
 • `/мут <user_id> <часы>` — Замутить (1/6/24 часа)
 • `/размут <user_id>` — Снять мут"""
 
-    # Добавляем команды для владельца
     from database import is_bot_owner
     if is_bot_owner(user_id, chat_id):
         text += """
@@ -255,7 +250,6 @@ def cmd_help(chat_id, user_id):
 
 
 def cmd_mute(chat_id, user_id, target_id, hours_str):
-    """Команда /мут для модераторов."""
     if not has_perm(chat_id, user_id, "mute_1h"):
         return "❌ У тебя нет прав использовать эту команду!"
 
@@ -264,7 +258,6 @@ def cmd_mute(chat_id, user_id, target_id, hours_str):
     except:
         return "❌ Формат: `/мут <user_id> <часы>`\nПример: `/мут 12345 1`"
 
-    # Проверка прав на длительность
     if hours > 1 and not has_perm(chat_id, user_id, "mute_6h"):
         return "❌ Ты можешь мутить максимум на **1 час**!"
     if hours > 6 and not has_perm(chat_id, user_id, "mute_24h"):
@@ -281,7 +274,6 @@ def cmd_mute(chat_id, user_id, target_id, hours_str):
 
 
 def cmd_unmute(chat_id, user_id, target_id):
-    """Команда /размут для модераторов."""
     if not has_perm(chat_id, user_id, "mute_1h"):
         return "❌ У тебя нет прав снимать муты!"
 
@@ -293,7 +285,6 @@ def cmd_unmute(chat_id, user_id, target_id):
 
 
 def cmd_who_is(chat_id, query):
-    """Поиск пользователя по нику."""
     query_lower = query.lower().strip()
 
     with get_conn() as conn:
@@ -327,11 +318,7 @@ def cmd_who_is(chat_id, query):
 
 
 def cmd_statistics(chat_id):
-    """Статистика чата (только для владельца)."""
-    from database import is_bot_owner
-    if not is_bot_owner(None, chat_id):  # Проверка будет в bot.py
-        return "❌ Только владелец может просматривать статистику"
-
+    """Статистика чата. Проверка прав владельца уже в bot.py."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS count FROM users WHERE chat_id=%s", (str(chat_id),))
@@ -371,26 +358,20 @@ def cmd_statistics(chat_id):
 
 
 def on_message(chat_id, user_id, text, api_send_func=None):
-    """Обработка обычного сообщения."""
     ensure_user(chat_id, user_id)
     user = get_user(chat_id, user_id)
     if not user:
         return None
 
-    # 1. Проверка мута
     if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
-        return None  # Игнорируем сообщения замученных
+        return None
 
-    # 2. Проверка мата
     has_profanity, severity = check_profanity(text)
     if has_profanity:
         penalty = get_penalty(severity)
         add_reputation(chat_id, user_id, penalty["rep_penalty"])
 
-        # Обновляем пользователя после штрафа
         user = get_user(chat_id, user_id)
-
-        # 3. Авто-мут
         is_muted = check_auto_mute(chat_id, user_id)
 
         if is_muted:
@@ -404,7 +385,6 @@ def on_message(chat_id, user_id, text, api_send_func=None):
 {penalty['message']}
 ⭐ Репутация: **{penalty['rep_penalty']}** (текущая: {user['reputation']})"""
 
-            # Предупреждение о жёлтой зоне
             if 20 <= user['reputation'] < 30:
                 warning += f"\n\n⚠️ **Внимание!** Твоя репутация критически низка! Ещё одно нарушение — и ты получишь мут!"
 
@@ -412,14 +392,12 @@ def on_message(chat_id, user_id, text, api_send_func=None):
             api_send_func(chat_id, warning)
         return None
 
-    # 4. Начисление репутации за сообщение
     result = record_message_and_rep(chat_id, user_id)
 
     if result == "unmuted" and api_send_func:
         api_send_func(chat_id,
                       f"✅ **{user['username']}**, твой мут автоматически снят! Репутация восстановлена до безопасного уровня. 🎉")
 
-    # 5. Автоматическое повышение ранга
     new_rank = check_and_promote_rank(chat_id, user_id)
     if new_rank and api_send_func:
         api_send_func(chat_id, f"""🎉 **Поздравляем, {user['username']}!**
@@ -433,13 +411,11 @@ def on_message(chat_id, user_id, text, api_send_func=None):
 
 
 def on_invite(chat_id, inviter_id, new_id, api_send_func=None):
-    """Обработка приглашения нового участника."""
     ensure_user(chat_id, str(new_id))
     ensure_user(chat_id, str(inviter_id))
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Проверяем, не было ли уже такого приглашения
             cur.execute("""
                 SELECT id FROM invites 
                 WHERE chat_id=%s AND inviter_id=%s AND invitee_id=%s
@@ -447,26 +423,22 @@ def on_invite(chat_id, inviter_id, new_id, api_send_func=None):
             if cur.fetchone():
                 return None
 
-            # Записываем приглашение
             cur.execute("""
                 INSERT INTO invites (chat_id, inviter_id, invitee_id) 
                 VALUES (%s, %s, %s)
             """, (str(chat_id), str(inviter_id), str(new_id)))
 
-            # Увеличиваем счётчик приглашений
             cur.execute("""
                 UPDATE users SET invites_total = invites_total + 1 
                 WHERE chat_id=%s AND user_id=%s
             """, (str(chat_id), str(inviter_id)))
 
-    # Начисляем награды
     add_balance(chat_id, str(inviter_id), ECONOMY["invite_coins"])
     add_reputation(chat_id, str(inviter_id), ECONOMY["invite_rep"])
 
     inviter = get_user(chat_id, str(inviter_id))
     inviter_name = inviter["username"] if inviter else "Пользователь"
 
-    # Проверяем повышение ранга
     new_rank = check_and_promote_rank(chat_id, str(inviter_id))
 
     response_text = f"""🎉 **Добро пожаловать, новый участник!**
@@ -486,7 +458,6 @@ def on_invite(chat_id, inviter_id, new_id, api_send_func=None):
 
 
 def handle_callback(chat_id, user_id, callback_data):
-    """Обработка нажатий на кнопки."""
     if callback_data == "shop":
         return cmd_shop(chat_id, user_id)
     if callback_data == "profile":
@@ -497,7 +468,6 @@ def handle_callback(chat_id, user_id, callback_data):
         user = get_user(chat_id, user_id)
         return cmd_start(chat_id, user_id, user["username"])
 
-    # Обработка магазина декора
     if callback_data.startswith("decor_info_"):
         item_id = callback_data.replace("decor_info_", "")
         return cmd_decor_info(chat_id, user_id, item_id)
