@@ -7,7 +7,7 @@ from datetime import datetime
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL не установлен! Добавь его в переменные окружения Render.")
+    raise RuntimeError("DATABASE_URL не установлен!")
 
 
 def parse_datetime(value):
@@ -21,9 +21,11 @@ def parse_datetime(value):
 def init_db():
     with get_conn() as conn:
         with conn.cursor() as cur:
+            # ⬇️ КРИТИЧЕСКИ ВАЖНО: chat_id теперь часть первичного ключа
             cur.execute("""
                 CREATE TABLE IF NOT EXISTS users (
-                    user_id             TEXT PRIMARY KEY,
+                    chat_id             TEXT NOT NULL,
+                    user_id             TEXT NOT NULL,
                     username            TEXT,
                     balance             INTEGER DEFAULT 0,
                     rank                TEXT DEFAULT 'newbie',
@@ -33,23 +35,19 @@ def init_db():
                     xp                  INTEGER DEFAULT 0,
                     reputation          INTEGER DEFAULT 50,
                     invites_total       INTEGER DEFAULT 0,
-                    probation_end       TIMESTAMP,
                     last_active         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    msg_today           INTEGER DEFAULT 0,
-                    msg_reset_date      TEXT DEFAULT '',
                     achievements        TEXT DEFAULT '',
                     title               TEXT DEFAULT '',
                     login_streak        INTEGER DEFAULT 0,
-                    days_with_max_rep   INTEGER DEFAULT 0,
-                    days_without_penalty INTEGER DEFAULT 0,
                     helps_given         INTEGER DEFAULT 0,
-                    near_demotions      INTEGER DEFAULT 0,
                     joined_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    promotion_cooldown  TIMESTAMP
+                    promotion_cooldown  TIMESTAMP,
+                    PRIMARY KEY (chat_id, user_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS invites (
                     id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
                     inviter_id TEXT,
                     invitee_id TEXT,
                     rewarded INTEGER DEFAULT 1,
@@ -58,6 +56,7 @@ def init_db():
 
                 CREATE TABLE IF NOT EXISTS messages (
                     id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
                     user_id TEXT,
                     text TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -65,6 +64,7 @@ def init_db():
 
                 CREATE TABLE IF NOT EXISTS rep_log (
                     id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
                     user_id TEXT,
                     delta INTEGER,
                     reason TEXT,
@@ -73,6 +73,7 @@ def init_db():
 
                 CREATE TABLE IF NOT EXISTS votes (
                     id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
                     candidate_id TEXT,
                     target_rank TEXT,
                     started_at TIMESTAMP,
@@ -91,23 +92,26 @@ def init_db():
 
                 CREATE TABLE IF NOT EXISTS antifarm_log (
                     id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
                     user_id TEXT,
                     action TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
 
                 CREATE TABLE IF NOT EXISTS daily_limits (
+                    chat_id TEXT NOT NULL,
                     user_id TEXT,
                     date TEXT,
                     xp_earned INTEGER DEFAULT 0,
                     coins_earned INTEGER DEFAULT 0,
-                    UNIQUE(user_id, date)
+                    UNIQUE(chat_id, user_id, date)
                 );
 
                 CREATE TABLE IF NOT EXISTS device_fingerprints (
+                    chat_id TEXT NOT NULL,
                     user_id TEXT,
                     fingerprint TEXT,
-                    UNIQUE(user_id, fingerprint)
+                    UNIQUE(chat_id, user_id, fingerprint)
                 );
 
                 CREATE TABLE IF NOT EXISTS bot_owners (
@@ -125,6 +129,28 @@ def init_db():
                     auto_moderation BOOLEAN DEFAULT TRUE,
                     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
+
+                CREATE TABLE IF NOT EXISTS quizzes (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    creator_id TEXT NOT NULL,
+                    question TEXT,
+                    options TEXT,
+                    correct_answer INTEGER,
+                    started_at TIMESTAMP,
+                    ends_at TIMESTAMP,
+                    status TEXT DEFAULT 'active',
+                    winners TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS quiz_answers (
+                    id SERIAL PRIMARY KEY,
+                    quiz_id INTEGER,
+                    user_id TEXT,
+                    answer INTEGER,
+                    answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(quiz_id, user_id)
+                );
             """)
 
 
@@ -141,106 +167,124 @@ def get_conn():
         conn.close()
 
 
-def get_user(user_id):
+def get_user(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users WHERE user_id=%s", (str(user_id),))
+            cur.execute("SELECT * FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             return cur.fetchone()
 
 
-def ensure_user(user_id, username=None):
+def ensure_user(chat_id, user_id, username=None):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO users (user_id, username) VALUES (%s, %s) ON CONFLICT (user_id) DO NOTHING",
-                (str(user_id), username)
+                "INSERT INTO users (chat_id, user_id, username) VALUES (%s, %s, %s) ON CONFLICT (chat_id, user_id) DO NOTHING",
+                (str(chat_id), str(user_id), username)
             )
 
 
-def add_balance(user_id, amount):
+def add_balance(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET balance = balance + %s WHERE user_id=%s", (amount, str(user_id)))
+            cur.execute("UPDATE users SET balance = balance + %s WHERE chat_id=%s AND user_id=%s",
+                        (amount, str(chat_id), str(user_id)))
 
 
-def spend(user_id, amount):
+def spend(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET balance = balance - %s WHERE user_id=%s AND balance >= %s",
-                        (amount, str(user_id), amount))
+            cur.execute("UPDATE users SET balance = balance - %s WHERE chat_id=%s AND user_id=%s AND balance >= %s",
+                        (amount, str(chat_id), str(user_id), amount))
             return cur.rowcount > 0
 
 
-def add_xp(user_id, amount):
+def add_xp(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET xp = xp + %s WHERE user_id=%s", (amount, str(user_id)))
+            cur.execute("UPDATE users SET xp = xp + %s WHERE chat_id=%s AND user_id=%s",
+                        (amount, str(chat_id), str(user_id)))
 
 
-def add_reputation(user_id, delta):
+def add_reputation(chat_id, user_id, delta):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET reputation = reputation + %s WHERE user_id=%s", (delta, str(user_id)))
+            cur.execute("UPDATE users SET reputation = reputation + %s WHERE chat_id=%s AND user_id=%s",
+                        (delta, str(chat_id), str(user_id)))
 
 
-def set_role(user_id, role):
+def set_role(chat_id, user_id, role):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET rank=%s, rank_since=CURRENT_TIMESTAMP WHERE user_id=%s", (role, str(user_id)))
+            cur.execute("UPDATE users SET rank=%s, rank_since=CURRENT_TIMESTAMP WHERE chat_id=%s AND user_id=%s",
+                        (role, str(chat_id), str(user_id)))
 
 
-def add_permission(user_id, perm):
+def add_permission(chat_id, user_id, perm):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT permissions FROM users WHERE user_id=%s", (str(user_id),))
+            cur.execute("SELECT permissions FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             row = cur.fetchone()
             perms = set((row["permissions"] or "").split(",")) - {""}
             perms.add(perm)
-            cur.execute("UPDATE users SET permissions=%s WHERE user_id=%s", (",".join(perms), str(user_id)))
+            cur.execute("UPDATE users SET permissions=%s WHERE chat_id=%s AND user_id=%s",
+                        (",".join(perms), str(chat_id), str(user_id)))
 
 
-def get_all_users():
+def has_permission(chat_id, user_id, perm):
+    """Проверяет, есть ли у пользователя разрешение."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users")
+            cur.execute("SELECT permissions FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            if not row:
+                return False
+            perms = set((row["permissions"] or "").split(",")) - {""}
+            return perm in perms
+
+
+def get_all_users(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
             return cur.fetchall()
 
 
-def save_message(user_id, text):
+def save_message(chat_id, user_id, text):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("INSERT INTO messages (user_id, text) VALUES (%s, %s)", (str(user_id), text))
+            cur.execute("INSERT INTO messages (chat_id, user_id, text) VALUES (%s, %s, %s)",
+                        (str(chat_id), str(user_id), text))
 
 
-def get_voters_for_promotion():
+def get_voters_for_promotion(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT user_id, username FROM users 
-                WHERE rank IN ('mod', 'sr_mod', 'admin', 'head_admin')
-            """)
+                WHERE chat_id=%s AND rank IN ('mod', 'sr_mod', 'admin', 'head_admin')
+            """, (str(chat_id),))
             return cur.fetchall()
 
 
-def create_promotion_vote(candidate_id, target_rank, ends_at):
+def create_promotion_vote(chat_id, candidate_id, target_rank, ends_at):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
-                INSERT INTO votes (candidate_id, target_rank, started_at, ends_at, status)
-                VALUES (%s, %s, %s, %s, 'active')
+                INSERT INTO votes (chat_id, candidate_id, target_rank, started_at, ends_at, status)
+                VALUES (%s, %s, %s, %s, %s, 'active')
                 RETURNING id
-            """, (str(candidate_id), target_rank, datetime.now(), ends_at))
+            """, (str(chat_id), str(candidate_id), target_rank, datetime.now(), ends_at))
             return cur.fetchone()["id"]
 
 
-def get_active_promotion_vote(candidate_id):
+def get_active_promotion_vote(chat_id, candidate_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT * FROM votes 
-                WHERE candidate_id=%s AND status='active' AND target_rank IS NOT NULL
+                WHERE chat_id=%s AND candidate_id=%s AND status='active' AND target_rank IS NOT NULL
                 ORDER BY started_at DESC LIMIT 1
-            """, (str(candidate_id),))
+            """, (str(chat_id), str(candidate_id)))
             return cur.fetchone()
 
 
@@ -280,10 +324,11 @@ def get_all_active_votes():
             return cur.fetchall()
 
 
-def set_promotion_cooldown(user_id, until):
+def set_promotion_cooldown(chat_id, user_id, until):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET promotion_cooldown=%s WHERE user_id=%s", (until, str(user_id)))
+            cur.execute("UPDATE users SET promotion_cooldown=%s WHERE chat_id=%s AND user_id=%s",
+                        (until, str(chat_id), str(user_id)))
 
 
 def get_bot_owner(chat_id):
@@ -316,10 +361,7 @@ def get_bot_settings(chat_id):
             result = cur.fetchone()
             if result:
                 return dict(result)
-            cur.execute("""
-                INSERT INTO bot_settings (chat_id) 
-                VALUES (%s) RETURNING *
-            """, (str(chat_id),))
+            cur.execute("INSERT INTO bot_settings (chat_id) VALUES (%s) RETURNING *", (str(chat_id),))
             return dict(cur.fetchone())
 
 
@@ -327,40 +369,38 @@ def update_bot_setting(chat_id, setting, value):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(f"""
-                UPDATE bot_settings 
-                SET {setting} = %s, updated_at = CURRENT_TIMESTAMP
-                WHERE chat_id = %s
+                UPDATE bot_settings SET {setting} = %s, updated_at = CURRENT_TIMESTAMP WHERE chat_id = %s
             """, (value, str(chat_id)))
 
 
-def get_chat_statistics():
+def get_chat_statistics(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS count FROM users")
+            cur.execute("SELECT COUNT(*) AS count FROM users WHERE chat_id=%s", (str(chat_id),))
             total_users = cur.fetchone()["count"]
 
             cur.execute("""
                 SELECT COUNT(DISTINCT user_id) AS count
-                FROM messages WHERE created_at > NOW() - INTERVAL '7 days'
-            """)
+                FROM messages WHERE chat_id=%s AND created_at > NOW() - INTERVAL '7 days'
+            """, (str(chat_id),))
             active_week = cur.fetchone()["count"]
 
             cur.execute("""
                 SELECT COUNT(*) AS count FROM messages 
-                WHERE created_at > CURRENT_DATE
-            """)
+                WHERE chat_id=%s AND created_at > CURRENT_DATE
+            """, (str(chat_id),))
             messages_today = cur.fetchone()["count"]
 
             cur.execute("""
                 SELECT user_id, username, xp, rank FROM users 
-                ORDER BY xp DESC LIMIT 5
-            """)
+                WHERE chat_id=%s ORDER BY xp DESC LIMIT 5
+            """, (str(chat_id),))
             top_xp = cur.fetchall()
 
             cur.execute("""
                 SELECT user_id, username, invites_total FROM users 
-                WHERE invites_total > 0 ORDER BY invites_total DESC LIMIT 5
-            """)
+                WHERE chat_id=%s AND invites_total > 0 ORDER BY invites_total DESC LIMIT 5
+            """, (str(chat_id),))
             top_invites = cur.fetchall()
 
             return {
@@ -370,3 +410,64 @@ def get_chat_statistics():
                 "top_xp": top_xp,
                 "top_invites": top_invites
             }
+
+
+# ⬇️ НОВОЕ: Функции для викторин
+
+def create_quiz(chat_id, creator_id, question, options, correct_answer, ends_at):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO quizzes (chat_id, creator_id, question, options, correct_answer, started_at, ends_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+            """, (str(chat_id), str(creator_id), question, options, correct_answer, datetime.now(), ends_at))
+            return cur.fetchone()["id"]
+
+
+def get_active_quiz(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT * FROM quizzes 
+                WHERE chat_id=%s AND status='active'
+                ORDER BY started_at DESC LIMIT 1
+            """, (str(chat_id),))
+            return cur.fetchone()
+
+
+def submit_quiz_answer(quiz_id, user_id, answer):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM quiz_answers WHERE quiz_id=%s AND user_id=%s",
+                        (quiz_id, str(user_id)))
+            if cur.fetchone():
+                return False
+            cur.execute("INSERT INTO quiz_answers (quiz_id, user_id, answer) VALUES (%s, %s, %s)",
+                        (quiz_id, str(user_id), answer))
+            return True
+
+
+def get_quiz_winners(quiz_id, correct_answer):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT user_id FROM quiz_answers 
+                WHERE quiz_id=%s AND answer=%s
+                ORDER BY answered_at ASC
+            """, (quiz_id, correct_answer))
+            return [row["user_id"] for row in cur.fetchall()]
+
+
+def close_quiz(quiz_id, winners_str):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE quizzes SET status='closed', winners=%s WHERE id=%s",
+                        (winners_str, quiz_id))
+
+
+def get_all_active_quizzes():
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM quizzes WHERE status='active'")
+            return cur.fetchall()

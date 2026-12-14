@@ -24,19 +24,16 @@ RANKS = {
 
 RANK_ORDER = ["newbie", "member", "activist", "jr_mod", "mod", "sr_mod", "admin", "head_admin"]
 
-# ⬇️ НОВОЕ: Ранги, для которых требуется голосование модераторов
 RANKS_REQUIRING_VOTE = ["mod", "sr_mod", "admin", "head_admin"]
 
-# ⬇️ НОВОЕ: Настройки голосования
 VOTE_SETTINGS = {
-    "duration_hours": 24,        # Длительность голосования
-    "threshold": 0.67,           # Нужно 2/3 голосов "за"
-    "quorum": 0.5,               # Должно проголосовать минимум 50% модераторов
-    "cooldown_days": 7,          # Кулдаун после отказа
-    "min_voters": 2,             # Минимум голосующих (если модераторов меньше 4)
+    "duration_hours": 24,
+    "threshold": 0.67,
+    "quorum": 0.5,
+    "cooldown_days": 7,
+    "min_voters": 2,
 }
 
-# Лимиты должностей
 RANK_LIMITS = {
     "jr_mod":     (0.08, 2),
     "mod":        (0.05, 1),
@@ -45,14 +42,14 @@ RANK_LIMITS = {
     "head_admin": (0.00, 1),
 }
 
-# Специализации с описаниями
+# ⬇️ ОБНОВЛЁННЫЕ специализации с реальной пользой
 SPECIALIZATIONS = {
     "judge": {
         "name": "Судья",
         "price": 400,
         "min_rank": "jr_mod",
         "perm": "mute",
-        "description": "Имеет право выдавать муты нарушителям на срок до 24 часов. Помогает модераторам поддерживать порядок.",
+        "description": "Имеет право выдавать муты нарушителям. Помогает модераторам поддерживать порядок.",
         "icon": "⚖️"
     },
     "recruiter": {
@@ -63,25 +60,24 @@ SPECIALIZATIONS = {
         "description": "Получает двойную награду (100 XP вместо 50) за каждого приглашённого друга.",
         "icon": "🤝"
     },
-    "eventer": {
-        "name": "Ивентолог",
+    "host": {
+        "name": "Ведущий",
         "price": 500,
         "min_rank": "mod",
         "perm": "events",
-        "description": "Может создавать и проводить официальные мероприятия в чате (викторины, конкурсы).",
+        "description": "Может создавать викторины в чате командой /викторина. Участники отвечают кнопками, победители получают бонусный XP!",
         "icon": "🎉"
     },
-    "treasurer": {
-        "name": "Казначей",
+    "philanthropist": {
+        "name": "Благотворитель",
         "price": 700,
         "min_rank": "sr_mod",
-        "perm": "finance",
-        "description": "Имеет доступ к финансовым операциям: может выдавать награды за активность.",
-        "icon": "💰"
+        "perm": "transfer",
+        "description": "Может передавать свои монеты другим пользователям командой /передать. Также видит скрытую статистику.",
+        "icon": "💝"
     },
 }
 
-# Награды за действия
 XP_REWARDS = {
     "message":      1,
     "invite":       50,
@@ -90,7 +86,6 @@ XP_REWARDS = {
     "daily_login":  5,
 }
 
-# Штрафы репутации
 REP_PENALTIES = {
     "spam":         -5,
     "insult":       -10,
@@ -98,14 +93,12 @@ REP_PENALTIES = {
     "inactive_7d":  -2,
 }
 
-# Штрафы за мат (только репутация)
 PROFANITY_SETTINGS = {
     "light":  {"rep_penalty": -3,  "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"},
     "medium": {"rep_penalty": -7,  "message": "🚫 Среднее нарушение. Следи за языком!"},
     "heavy":  {"rep_penalty": -15, "message": "❌ Серьёзное нарушение! Мат в чате запрещён."},
 }
 
-# Анти-фарм
 ANTIFARM = {
     "daily_xp_cap": 200,
     "daily_coins_cap": 500,
@@ -120,7 +113,14 @@ ANTIFARM = {
     },
 }
 
-# MAX API
+# ⬇️ НОВОЕ: Настройки викторин
+QUIZ_SETTINGS = {
+    "duration_minutes": 1,      # Длительность викторины
+    "xp_reward": 20,            # XP победителю
+    "coins_reward": 10,         # Монет победителю
+    "max_options": 4,           # Максимум вариантов ответа
+}
+
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"
 MAX_WEBHOOK_URL = "https://yourdomain.com/webhook"
 CHAT_ID = "-81561236299954"
