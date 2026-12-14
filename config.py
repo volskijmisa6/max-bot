@@ -1,126 +1,60 @@
 # Настройки экономики
 ECONOMY = {
-    "salary_newbie": 0,
-    "salary_member": 0,
-    "salary_activist": 5,
-    "salary_jr_mod": 15,
-    "salary_mod": 35,
-    "salary_sr_mod": 70,
-    "salary_admin": 150,
-    "salary_head_admin": 300,
+    "message_xp": 0,          # XP убрали, осталась только репутация
+    "message_rep": 1,         # +1 репутация за сообщение
+    "message_rep_limit": 20,  # Лимит репутации за сообщения в день
+    "invite_coins": 100,      # +100 монет за приглашение
+    "invite_rep": 5,          # +5 репутации за приглашение
 }
 
-# Ранги и требования
-RANKS = {
-    "newbie":       {"name": "Новичок",           "days": 0,    "xp": 0,      "invites": 0,   "rep": 0,    "salary": 0,    "vote": False},
-    "member":       {"name": "Участник",          "days": 3,    "xp": 50,     "invites": 0,   "rep": 0,    "salary": 0,    "vote": False},
-    "activist":     {"name": "Активист",          "days": 7,    "xp": 200,    "invites": 2,   "rep": 50,   "salary": 5,    "vote": False},
-    "jr_mod":       {"name": "Мл. модератор",     "days": 14,   "xp": 500,    "invites": 5,   "rep": 80,   "salary": 15,   "vote": False},
-    "mod":          {"name": "Модератор",         "days": 30,   "xp": 1500,   "invites": 10,  "rep": 90,   "salary": 35,   "vote": True},
-    "sr_mod":       {"name": "Ст. модератор",     "days": 60,   "xp": 4000,   "invites": 20,  "rep": 95,   "salary": 70,   "vote": True},
-    "admin":        {"name": "Администратор",     "days": 90,   "xp": 10000,  "invites": 40,  "rep": 98,   "salary": 150,  "vote": True},
-    "head_admin":   {"name": "Главный админ",     "days": 180,  "xp": 25000,  "invites": 80,  "rep": 100,  "salary": 300,  "vote": True},
+# 15 Ролей с привилегиями
+RANKS = [
+    {"id": 0,  "name": "Новичок",       "icon": "🌱", "min_invites": 0,   "min_rep": 0,   "daily_coins": 0,   "perms": []},
+    {"id": 1,  "name": "Ученик",        "icon": "📚", "min_invites": 1,   "min_rep": 10,  "daily_coins": 25,  "perms": ["color_gray"]},
+    {"id": 2,  "name": "Школьник",      "icon": "🎒", "min_invites": 2,   "min_rep": 20,  "daily_coins": 50,  "perms": ["color_gray", "frame_basic"]},
+    {"id": 3,  "name": "Отличник",      "icon": "📝", "min_invites": 3,   "min_rep": 35,  "daily_coins": 75,  "perms": ["color_blue", "play_games"]},
+    {"id": 4,  "name": "Староста",      "icon": "🏫", "min_invites": 5,   "min_rep": 50,  "daily_coins": 100, "perms": ["color_green", "create_poll"]},
+    {"id": 5,  "name": "Выпускник",     "icon": "🎓", "min_invites": 7,   "min_rep": 70,  "daily_coins": 125, "perms": ["color_green", "custom_status", "play_games"]},
+    {"id": 6,  "name": "Активист",      "icon": "🎪", "min_invites": 10,  "min_rep": 90,  "daily_coins": 150, "perms": ["color_purple", "create_event"]},
+    {"id": 7,  "name": "Голос чата",    "icon": "🎤", "min_invites": 15,  "min_rep": 110, "daily_coins": 175, "perms": ["color_purple", "frame_star", "priority_bot"]},
+    {"id": 8,  "name": "Защитник",      "icon": "🛡️", "min_invites": 20,  "min_rep": 130, "daily_coins": 200, "perms": ["color_purple", "frame_star", "report_user"]},
+    {"id": 9,  "name": "Модератор",     "icon": "👮", "min_invites": 30,  "min_rep": 150, "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h", "view_stats"]},
+    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "min_rep": 170, "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_6h", "view_logs"]},
+    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "min_rep": 190, "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_24h", "ban_user"]},
+    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "min_rep": 220, "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "full_control"]},
+    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "min_rep": 250, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "secret_commands"]},
+    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "min_rep": 300, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "absolute_power"]}
+]
+
+# Магазин декора
+DECOR_SHOP = {
+    "color_blue":     {"name": "Синий ник",       "price": 100,  "min_rank": 3,  "type": "color"},
+    "color_green":    {"name": "Зелёный ник",     "price": 200,  "min_rank": 4,  "type": "color"},
+    "color_gold":     {"name": "Золотой ник",     "price": 500,  "min_rank": 10, "type": "color"},
+    "color_rainbow":  {"name": "Радужный ник",    "price": 1500, "min_rank": 11, "type": "color"},
+    "frame_star":     {"name": "Рамка 'Звезда'",  "price": 300,  "min_rank": 7,  "type": "frame"},
+    "frame_fire":     {"name": "Рамка 'Огонь'",   "price": 600,  "min_rank": 10, "type": "frame"},
+    "frame_gold":     {"name": "Золотая рамка",   "price": 1200, "min_rank": 13, "type": "frame"},
+    "title_legend":   {"name": "Титул 'Легенда'", "price": 1000, "min_rank": 13, "type": "title"},
+    "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
 }
 
-RANK_ORDER = ["newbie", "member", "activist", "jr_mod", "mod", "sr_mod", "admin", "head_admin"]
-
-RANKS_REQUIRING_VOTE = ["mod", "sr_mod", "admin", "head_admin"]
-
-VOTE_SETTINGS = {
-    "duration_hours": 24,
-    "threshold": 0.67,
-    "quorum": 0.5,
-    "cooldown_days": 7,
-    "min_voters": 2,
+# Настройки мутов и репутации
+MUTE_SETTINGS = {
+    "auto_mute_threshold": 20,      # Репутация ниже этой = авто-мут
+    "auto_mute_duration_hours": 1,  # Длительность авто-мута (1 час)
+    "unmute_rep_threshold": 25,     # Репутация для автоснятия мута
+    "rep_recovery_amount": 1,       # Сколько репутации восстанавливается
+    "rep_recovery_interval_mins": 30, # Интервал восстановления (30 минут)
+    "profanity_light_penalty": -5,
+    "profanity_heavy_penalty": -15,
 }
 
-RANK_LIMITS = {
-    "jr_mod":     (0.08, 2),
-    "mod":        (0.05, 1),
-    "sr_mod":     (0.02, 1),
-    "admin":      (0.01, 1),
-    "head_admin": (0.00, 1),
-}
-
-# ⬇️ ОБНОВЛЁННЫЕ специализации с реальной пользой
-SPECIALIZATIONS = {
-    "judge": {
-        "name": "Судья",
-        "price": 400,
-        "min_rank": "jr_mod",
-        "perm": "mute",
-        "description": "Имеет право выдавать муты нарушителям. Помогает модераторам поддерживать порядок.",
-        "icon": "⚖️"
-    },
-    "recruiter": {
-        "name": "Рекрутер",
-        "price": 300,
-        "min_rank": "activist",
-        "perm": "invite_bonus",
-        "description": "Получает двойную награду (100 XP вместо 50) за каждого приглашённого друга.",
-        "icon": "🤝"
-    },
-    "host": {
-        "name": "Ведущий",
-        "price": 500,
-        "min_rank": "mod",
-        "perm": "events",
-        "description": "Может создавать викторины в чате командой /викторина. Участники отвечают кнопками, победители получают бонусный XP!",
-        "icon": "🎉"
-    },
-    "philanthropist": {
-        "name": "Благотворитель",
-        "price": 700,
-        "min_rank": "sr_mod",
-        "perm": "transfer",
-        "description": "Может передавать свои монеты другим пользователям командой /передать. Также видит скрытую статистику.",
-        "icon": "💝"
-    },
-}
-
-XP_REWARDS = {
-    "message":      1,
-    "invite":       50,
-    "help_newbie":  10,
-    "event_join":   30,
-    "daily_login":  5,
-}
-
-REP_PENALTIES = {
-    "spam":         -5,
-    "insult":       -10,
-    "abuse_power":  -20,
-    "inactive_7d":  -2,
-}
-
-PROFANITY_SETTINGS = {
-    "light":  {"rep_penalty": -3,  "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"},
-    "medium": {"rep_penalty": -7,  "message": "🚫 Среднее нарушение. Следи за языком!"},
-    "heavy":  {"rep_penalty": -15, "message": "❌ Серьёзное нарушение! Мат в чате запрещён."},
-}
-
+# Анти-фарм
 ANTIFARM = {
-    "daily_xp_cap": 200,
-    "daily_coins_cap": 500,
-    "message_xp_cd": 30,
-    "help_cooldown": 300,
-    "message_decay": 0.9,
-    "min_message_xp": 0.1,
-    "max_same_messages": 5,
-    "alt_detection": {
-        "same_device_threshold": 3,
-        "mutual_like_threshold": 10,
-    },
-}
-
-# ⬇️ НОВОЕ: Настройки викторин
-QUIZ_SETTINGS = {
-    "duration_minutes": 1,      # Длительность викторины
-    "xp_reward": 20,            # XP победителю
-    "coins_reward": 10,         # Монет победителю
-    "max_options": 4,           # Максимум вариантов ответа
+    "daily_message_rep_limit": 20,
+    "message_rep_cd": 30, # Секунд между начислением репутации за сообщения
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"
-MAX_WEBHOOK_URL = "https://yourdomain.com/webhook"
 CHAT_ID = "-81561236299954"
