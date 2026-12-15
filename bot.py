@@ -121,7 +121,6 @@ def webhook():
 
         reply = None
 
-        # Основные команды
         if text.startswith("/старт"):
             reply = cmd_start(chat_id, user_id, username)
         elif text.startswith("/профиль"):
@@ -131,7 +130,6 @@ def webhook():
         elif text.startswith("/помощь") or text.startswith("/помощ") or text.startswith("/help"):
             reply = cmd_help(chat_id, user_id)
 
-        # Команды модераторов
         elif text.startswith("/мут "):
             args = text.split(maxsplit=2)
             if len(args) >= 3:
@@ -146,7 +144,6 @@ def webhook():
             else:
                 reply = "❌ Формат: `/размут <user_id>`"
 
-        # Команды владельца
         elif text.startswith("/назначить_владельца"):
             current_owner = get_bot_owner(chat_id)
             if current_owner:
@@ -157,37 +154,53 @@ def webhook():
 
         elif text.startswith("/выдать "):
             if not is_bot_owner(user_id, chat_id):
-                reply = "❌ Только владелец может выдавать монеты!"
+                reply = "❌ Только владелец может выдавать валюту!"
             else:
                 args = text.split(maxsplit=3)
-                if len(args) >= 4 and args[2] == "монеты":
+                if len(args) >= 4:
+                    target_id = args[1]
+                    currency_type = args[2]
                     try:
                         amount = int(args[3])
-                        target_id = args[1]
-                        add_balance(chat_id, target_id, amount)
                         target_user = get_user(chat_id, target_id)
-                        reply = f"✅ Пользователю **{target_user['username']}** выдано **{amount}** монет"
+
+                        if currency_type == "монеты":
+                            add_balance(chat_id, target_id, amount)
+                            reply = f"✅ Пользователю **{target_user['username']}** выдано **{amount}** монет"
+                        elif currency_type == "репутация":
+                            add_reputation(chat_id, target_id, amount)
+                            reply = f"✅ Пользователю **{target_user['username']}** выдано **{amount}** репутации"
+                        else:
+                            reply = "❌ Доступные типы: монеты, репутация"
                     except:
-                        reply = "❌ Формат: `/выдать <user_id> монеты <сумма>`"
+                        reply = "❌ Формат: `/выдать <user_id> <тип> <сумма>`\nТипы: монеты, репутация"
                 else:
-                    reply = "❌ Формат: `/выдать <user_id> монеты <сумма>`"
+                    reply = "❌ Формат: `/выдать <user_id> <тип> <сумма>`"
 
         elif text.startswith("/забрать "):
             if not is_bot_owner(user_id, chat_id):
-                reply = "❌ Только владелец может забирать монеты!"
+                reply = "❌ Только владелец может забирать валюту!"
             else:
                 args = text.split(maxsplit=3)
-                if len(args) >= 4 and args[2] == "монеты":
+                if len(args) >= 4:
+                    target_id = args[1]
+                    currency_type = args[2]
                     try:
                         amount = int(args[3])
-                        target_id = args[1]
-                        add_balance(chat_id, target_id, -amount)
                         target_user = get_user(chat_id, target_id)
-                        reply = f"🚫 У пользователя **{target_user['username']}** изъято **{amount}** монет"
+
+                        if currency_type == "монеты":
+                            add_balance(chat_id, target_id, -amount)
+                            reply = f"🚫 У пользователя **{target_user['username']}** изъято **{amount}** монет"
+                        elif currency_type == "репутация":
+                            add_reputation(chat_id, target_id, -amount)
+                            reply = f"🚫 У пользователя **{target_user['username']}** изъято **{amount}** репутации"
+                        else:
+                            reply = "❌ Доступные типы: монеты, репутация"
                     except:
-                        reply = "❌ Формат: `/забрать <user_id> монеты <сумма>`"
+                        reply = "❌ Формат: `/забрать <user_id> <тип> <сумма>`\nТипы: монеты, репутация"
                 else:
-                    reply = "❌ Формат: `/забрать <user_id> монеты <сумма>`"
+                    reply = "❌ Формат: `/забрать <user_id> <тип> <сумма>`"
 
         elif text.startswith("/назначить "):
             if not is_bot_owner(user_id, chat_id):
@@ -211,14 +224,13 @@ def webhook():
             if not is_bot_owner(user_id, chat_id):
                 reply = "❌ Только владелец может просматривать статистику!"
             else:
-                reply = cmd_statistics(chat_id)
+                reply = cmd_statistics(chat_id, user_id)
 
         elif text.startswith("/кто "):
             query = text.split(maxsplit=1)[1].strip()
             reply = cmd_who_is(chat_id, query)
 
         else:
-            # Обычное сообщение
             on_message(chat_id, user_id, text, api_send_func=api_send)
             return jsonify({"ok": True})
 

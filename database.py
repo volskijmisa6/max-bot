@@ -10,9 +10,15 @@ if not DATABASE_URL:
 
 
 def parse_datetime(value):
-    if value is None: return None
-    if isinstance(value, datetime): return value
-    return datetime.fromisoformat(str(value))
+    """Универсальный парсер дат."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    try:
+        return datetime.fromisoformat(str(value))
+    except:
+        return None
 
 
 def init_db():
@@ -223,7 +229,6 @@ def has_perm(chat_id, user_id, perm):
     return perm in rank_data["perms"]
 
 
-# ⬇️ ДОБАВЛЕНО: Функции для владельца бота
 def get_bot_owner(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:

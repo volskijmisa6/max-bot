@@ -238,7 +238,9 @@ def cmd_help(chat_id, user_id):
 ━━━━━━━━━━━━━━━━━━
 👑 **Команды владельца:**
 • `/выдать <user_id> монеты <сумма>` — Выдать монеты
+• `/выдать <user_id> репутация <сумма>` — Выдать репутацию
 • `/забрать <user_id> монеты <сумма>` — Забрать монеты
+• `/забрать <user_id> репутация <сумма>` — Забрать репутацию
 • `/назначить <user_id> <роль>` — Назначить роль
 • `/статистика` — Статистика чата
 • `/кто <ник>` — Найти пользователя"""
@@ -317,8 +319,11 @@ def cmd_who_is(chat_id, query):
         return text
 
 
-def cmd_statistics(chat_id):
-    """Статистика чата. Проверка прав владельца уже в bot.py."""
+def cmd_statistics(chat_id, requester_id):
+    """Статистика чата с информацией о запросившем."""
+    requester = get_user(chat_id, requester_id)
+    requester_name = requester['username'] if requester else "Неизвестный"
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS count FROM users WHERE chat_id=%s", (str(chat_id),))
@@ -337,7 +342,16 @@ def cmd_statistics(chat_id):
             """, (str(chat_id),))
             top_inviters = cur.fetchall()
 
+            # НОВОЕ: Топ по монетам
+            cur.execute("""
+                SELECT user_id, username, balance FROM users 
+                WHERE chat_id=%s AND balance > 0
+                ORDER BY balance DESC LIMIT 5
+            """, (str(chat_id),))
+            top_balances = cur.fetchall()
+
     text = f"""📊 **Статистика чата**
+📝 Запрос от: **{requester_name}**
 
 👥 Всего пользователей: **{total_users}**
 
@@ -353,6 +367,12 @@ def cmd_statistics(chat_id):
             name = user['username'] or 'Без имени'
             text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['invites_total']}** приглашений\n"
 
+    if top_balances:
+        text += "\n💰 **Топ-5 по монетам:**\n"
+        for i, user in enumerate(top_balances, 1):
+            name = user['username'] or 'Без имени'
+            text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['balance']}** монет\n"
+
     buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
     return {"text": text, "buttons": buttons}
 
@@ -363,8 +383,12 @@ def on_message(chat_id, user_id, text, api_send_func=None):
     if not user:
         return None
 
-    if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
-        return None
+    # КРИТИЧЕСКАЯ ПРОВЕРКА: Если пользователь в муте, игнорируем его сообщения
+    if user.get("mute_until"):
+        mute_time = parse_datetime(user["mute_until"])
+        if mute_time and mute_time > datetime.now():
+            logger.info(f"[MUTE] Пользователь {user_id} в муте до {mute_time}, сообщение проигнорировано")
+            return None
 
     has_profanity, severity = check_profanity(text)
     if has_profanity:
