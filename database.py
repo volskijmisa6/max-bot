@@ -1,4 +1,3 @@
-import os
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from contextlib import contextmanager
@@ -8,18 +7,13 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL не установлен!")
 
-
 def parse_datetime(value):
-    """Универсальный парсер дат."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value
+    if value is None: return None
+    if isinstance(value, datetime): return value
     try:
         return datetime.fromisoformat(str(value))
     except:
         return None
-
 
 def init_db():
     with get_conn() as conn:
@@ -44,7 +38,7 @@ def init_db():
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
-
+                
                 CREATE TABLE IF NOT EXISTS invites (
                     id SERIAL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
@@ -62,7 +56,6 @@ def init_db():
                 );
             """)
 
-
 @contextmanager
 def get_conn():
     conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
@@ -75,13 +68,11 @@ def get_conn():
     finally:
         conn.close()
 
-
 def get_user(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             return cur.fetchone()
-
 
 def ensure_user(chat_id, user_id, username=None):
     with get_conn() as conn:
@@ -91,58 +82,55 @@ def ensure_user(chat_id, user_id, username=None):
                 (str(chat_id), str(user_id), username)
             )
 
+# ⬇️ НОВОЕ: Обновление имени пользователя
+def update_username(chat_id, user_id, username):
+    """Обновляет имя пользователя, если оно изменилось или было пустым."""
+    if not username:
+        return
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                UPDATE users SET username = %s 
+                WHERE chat_id=%s AND user_id=%s AND (username IS NULL OR username != %s)
+            """, (username, str(chat_id), str(user_id), username))
 
 def add_balance(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET balance = balance + %s WHERE chat_id=%s AND user_id=%s",
-                        (amount, str(chat_id), str(user_id)))
-
+            cur.execute("UPDATE users SET balance = balance + %s WHERE chat_id=%s AND user_id=%s", (amount, str(chat_id), str(user_id)))
 
 def spend(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET balance = balance - %s WHERE chat_id=%s AND user_id=%s AND balance >= %s",
-                        (amount, str(chat_id), str(user_id), amount))
+            cur.execute("UPDATE users SET balance = balance - %s WHERE chat_id=%s AND user_id=%s AND balance >= %s", (amount, str(chat_id), str(user_id), amount))
             return cur.rowcount > 0
-
 
 def add_reputation(chat_id, user_id, delta):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET reputation = reputation + %s WHERE chat_id=%s AND user_id=%s",
-                        (delta, str(chat_id), str(user_id)))
-
+            cur.execute("UPDATE users SET reputation = reputation + %s WHERE chat_id=%s AND user_id=%s", (delta, str(chat_id), str(user_id)))
 
 def set_rank(chat_id, user_id, rank_name):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET rank=%s WHERE chat_id=%s AND user_id=%s",
-                        (rank_name, str(chat_id), str(user_id)))
-
+            cur.execute("UPDATE users SET rank=%s WHERE chat_id=%s AND user_id=%s", (rank_name, str(chat_id), str(user_id)))
 
 def set_mute(chat_id, user_id, hours):
     until = datetime.now() + timedelta(hours=hours)
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET mute_until=%s WHERE chat_id=%s AND user_id=%s",
-                        (until, str(chat_id), str(user_id)))
+            cur.execute("UPDATE users SET mute_until=%s WHERE chat_id=%s AND user_id=%s", (until, str(chat_id), str(user_id)))
     return until
-
 
 def remove_mute(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s",
-                        (str(chat_id), str(user_id)))
-
+            cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
 
 def update_decor(chat_id, user_id, decor_type, decor_value):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(f"UPDATE users SET decor_{decor_type}=%s WHERE chat_id=%s AND user_id=%s",
-                        (decor_value, str(chat_id), str(user_id)))
-
+            cur.execute(f"UPDATE users SET decor_{decor_type}=%s WHERE chat_id=%s AND user_id=%s", (decor_value, str(chat_id), str(user_id)))
 
 def record_message_and_rep(chat_id, user_id):
     from config import ECONOMY, MUTE_SETTINGS, ANTIFARM
@@ -166,8 +154,7 @@ def record_message_and_rep(chat_id, user_id):
                     """, (new_rep, now, str(chat_id), str(user_id)))
 
                     if new_rep >= MUTE_SETTINGS["unmute_rep_threshold"]:
-                        cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s",
-                                    (str(chat_id), str(user_id)))
+                        cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
                         return "unmuted"
 
             # 2. Начисление репутации за сообщение
@@ -186,40 +173,32 @@ def record_message_and_rep(chat_id, user_id):
                         WHERE chat_id=%s AND user_id=%s
                     """, (ECONOMY["message_rep"], now, str(chat_id), str(user_id)))
                 else:
-                    cur.execute("UPDATE users SET last_message_at = %s WHERE chat_id=%s AND user_id=%s",
-                                (now, str(chat_id), str(user_id)))
+                    cur.execute("UPDATE users SET last_message_at = %s WHERE chat_id=%s AND user_id=%s", (now, str(chat_id), str(user_id)))
 
             if user.get("last_daily_claim") != today:
-                cur.execute(
-                    "UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s",
-                    (today, str(chat_id), str(user_id)))
+                cur.execute("UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s", (today, str(chat_id), str(user_id)))
 
             return "ok"
-
 
 def check_auto_mute(chat_id, user_id):
     from config import MUTE_SETTINGS
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT reputation, mute_until FROM users WHERE chat_id=%s AND user_id=%s",
-                        (str(chat_id), str(user_id)))
+            cur.execute("SELECT reputation, mute_until FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             user = cur.fetchone()
             if not user: return False
 
             rep = user["reputation"] or 50
-            if rep < MUTE_SETTINGS["auto_mute_threshold"] and (
-                    not user["mute_until"] or parse_datetime(user["mute_until"]) <= datetime.now()):
+            if rep < MUTE_SETTINGS["auto_mute_threshold"] and (not user["mute_until"] or parse_datetime(user["mute_until"]) <= datetime.now()):
                 set_mute(chat_id, user_id, MUTE_SETTINGS["auto_mute_duration_hours"])
                 return True
             return False
-
 
 def get_all_users(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
             return cur.fetchall()
-
 
 def has_perm(chat_id, user_id, perm):
     from config import RANKS
@@ -228,14 +207,12 @@ def has_perm(chat_id, user_id, perm):
     rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
     return perm in rank_data["perms"]
 
-
 def get_bot_owner(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT owner_id FROM bot_owners WHERE chat_id=%s", (str(chat_id),))
             result = cur.fetchone()
             return result["owner_id"] if result else None
-
 
 def set_bot_owner(chat_id, owner_id):
     with get_conn() as conn:
@@ -246,7 +223,7 @@ def set_bot_owner(chat_id, owner_id):
                 ON CONFLICT (chat_id) DO UPDATE SET owner_id = %s
             """, (str(chat_id), str(owner_id), str(owner_id)))
 
-
 def is_bot_owner(user_id, chat_id):
     owner_id = get_bot_owner(chat_id)
+    return owner_id == str(user_id)
     return owner_id == str(user_id)

@@ -112,7 +112,7 @@ def webhook():
         text = body.get("text", "").strip()
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
-        username = sender.get("name", "Пользователь")
+        username = sender.get("name") or sender.get("username") or "Пользователь"
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
@@ -164,12 +164,14 @@ def webhook():
                         amount = int(args[3])
                         target_user = get_user(chat_id, target_id)
 
-                        if currency_type == "монеты":
+                        if not target_user:
+                            reply = "❌ Пользователь не найден в этом чате"
+                        elif currency_type == "монеты":
                             add_balance(chat_id, target_id, amount)
-                            reply = f"✅ Пользователю **{target_user['username']}** выдано **{amount}** монет"
+                            reply = f"✅ Пользователю **{target_user.get('username') or target_id}** выдано **{amount}** монет"
                         elif currency_type == "репутация":
                             add_reputation(chat_id, target_id, amount)
-                            reply = f"✅ Пользователю **{target_user['username']}** выдано **{amount}** репутации"
+                            reply = f"✅ Пользователю **{target_user.get('username') or target_id}** выдано **{amount}** репутации"
                         else:
                             reply = "❌ Доступные типы: монеты, репутация"
                     except:
@@ -189,12 +191,14 @@ def webhook():
                         amount = int(args[3])
                         target_user = get_user(chat_id, target_id)
 
-                        if currency_type == "монеты":
+                        if not target_user:
+                            reply = "❌ Пользователь не найден в этом чате"
+                        elif currency_type == "монеты":
                             add_balance(chat_id, target_id, -amount)
-                            reply = f"🚫 У пользователя **{target_user['username']}** изъято **{amount}** монет"
+                            reply = f"🚫 У пользователя **{target_user.get('username') or target_id}** изъято **{amount}** монет"
                         elif currency_type == "репутация":
                             add_reputation(chat_id, target_id, -amount)
-                            reply = f"🚫 У пользователя **{target_user['username']}** изъято **{amount}** репутации"
+                            reply = f"🚫 У пользователя **{target_user.get('username') or target_id}** изъято **{amount}** репутации"
                         else:
                             reply = "❌ Доступные типы: монеты, репутация"
                     except:
@@ -214,7 +218,8 @@ def webhook():
                     if rank_name in valid_ranks:
                         set_rank(chat_id, target_id, rank_name)
                         target_user = get_user(chat_id, target_id)
-                        reply = f"✅ Пользователю **{target_user['username']}** назначена роль **{rank_name}**"
+                        target_name = target_user.get('username') if target_user else target_id
+                        reply = f"✅ Пользователю **{target_name}** назначена роль **{rank_name}**"
                     else:
                         reply = f"❌ Недопустимая роль. Доступные: {', '.join(valid_ranks)}"
                 else:
@@ -231,7 +236,8 @@ def webhook():
             reply = cmd_who_is(chat_id, query)
 
         else:
-            on_message(chat_id, user_id, text, api_send_func=api_send)
+            # ⬇️ ПЕРЕДАЁМ username в on_message для обновления в базе
+            on_message(chat_id, user_id, text, username=username, api_send_func=api_send)
             return jsonify({"ok": True})
 
         if reply:
@@ -245,9 +251,18 @@ def webhook():
         inviter_id = data.get("inviter_id")
         new_user = data.get("user", {})
         new_id = new_user.get("user_id")
+        # ⬇️ Пытаемся получить имя нового пользователя из события
+        new_username = new_user.get("name") or new_user.get("username")
+
+        # Получаем имя пригласившего из базы
+        inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
+        inviter_username = inviter.get("username") if inviter else None
 
         if inviter_id and new_id and chat_id:
-            msg = on_invite(str(chat_id), str(inviter_id), str(new_id), api_send_func=api_send)
+            msg = on_invite(str(chat_id), str(inviter_id), str(new_id),
+                            inviter_username=inviter_username,
+                            new_username=new_username,
+                            api_send_func=api_send)
             if msg:
                 api_send(str(chat_id), msg)
 

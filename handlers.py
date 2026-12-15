@@ -1,7 +1,7 @@
 from database import (get_user, ensure_user, add_balance, spend, add_reputation,
                       set_rank, set_mute, remove_mute, update_decor,
                       record_message_and_rep, check_auto_mute, get_all_users,
-                      has_perm, parse_datetime, get_conn)
+                      has_perm, parse_datetime, get_conn, update_username)
 from config import RANKS, DECOR_SHOP, MUTE_SETTINGS, ECONOMY
 from profanity import check_profanity, get_penalty
 from datetime import datetime, timedelta
@@ -11,8 +11,10 @@ logger = logging.getLogger(__name__)
 
 
 def get_display_name(user):
-    """Формирует красивый ник с декором."""
-    name = user.get("username") or "Пользователь"
+    """Формирует красивый ник с декором. Если имени нет — показывает ID."""
+    name = user.get("username")
+    if not name:
+        name = f"Пользователь (ID: {user.get('user_id', '?')})"
     if user.get("decor_frame"):
         name = f"『{name}』"
     if user.get("decor_title"):
@@ -26,8 +28,15 @@ def get_display_name(user):
     return name
 
 
+def get_user_name(user):
+    """Возвращает имя пользователя или fallback."""
+    name = user.get("username") if user else None
+    if not name:
+        return f"Пользователь (ID: {user.get('user_id', '?') if user else '?'})"
+    return name
+
+
 def get_rank_data(rank_name):
-    """Возвращает данные ранга по имени."""
     for r in RANKS:
         if r["name"] == rank_name:
             return r
@@ -35,7 +44,6 @@ def get_rank_data(rank_name):
 
 
 def check_and_promote_rank(chat_id, user_id):
-    """Автоматически повышает ранг, если выполнены условия."""
     user = get_user(chat_id, user_id)
     if not user:
         return None
@@ -54,6 +62,8 @@ def check_and_promote_rank(chat_id, user_id):
 
 def cmd_start(chat_id, user_id, username):
     ensure_user(chat_id, user_id, username)
+    if username:
+        update_username(chat_id, user_id, username)
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
     display_name = get_display_name(user)
@@ -272,7 +282,8 @@ def cmd_mute(chat_id, user_id, target_id, hours_str):
         return "❌ Пользователь не найден в этом чате."
 
     until = set_mute(chat_id, target_id, hours)
-    return f"🚫 **{target_user['username']}** получил мут до **{until.strftime('%H:%M %d.%m')}** ({hours} ч.)"
+    target_name = get_user_name(target_user)
+    return f"🚫 **{target_name}** получил мут до **{until.strftime('%H:%M %d.%m')}** ({hours} ч.)"
 
 
 def cmd_unmute(chat_id, user_id, target_id):
@@ -282,13 +293,12 @@ def cmd_unmute(chat_id, user_id, target_id):
     remove_mute(chat_id, target_id)
     target_user = get_user(chat_id, target_id)
     if target_user:
-        return f"✅ Мут с пользователя **{target_user['username']}** снят."
+        target_name = get_user_name(target_user)
+        return f"✅ Мут с пользователя **{target_name}** снят."
     return "❌ Пользователь не найден"
 
 
-# ⬇️ ИСПРАВЛЕННАЯ ФУНКЦИЯ ПОИСКА
 def normalize_search(text):
-    """Нормализует текст для поиска: ё→е, нижний регистр, убирает лишнее."""
     if not text:
         return ""
     text = text.lower()
@@ -297,17 +307,16 @@ def normalize_search(text):
 
 
 def cmd_who_is(chat_id, query):
-    """Поиск пользователя по нику или ID."""
     query = query.strip()
 
-    # Если запрос — число, ищем по user_id
     if query.isdigit():
         user = get_user(chat_id, query)
         if user:
             rank_data = get_rank_data(user['rank'])
+            user_name = get_user_name(user)
             return f"""🔍 **Пользователь найден по ID!**
 
-👤 **Имя:** {user['username']}
+👤 **Имя:** {user_name}
 🆔 **ID:** `{user['user_id']}`
 {rank_data['icon']} **Ранг:** {user['rank']}
 💰 **Монеты:** {user['balance']}
@@ -316,12 +325,10 @@ def cmd_who_is(chat_id, query):
         else:
             return f"❌ Пользователь с ID **{query}** не найден в этом чате"
 
-    # Нормализуем запрос (ё→е, нижний регистр)
     query_normalized = normalize_search(query)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Получаем всех пользователей чата
             cur.execute("""
                 SELECT user_id, username, rank, balance, reputation, invites_total
                 FROM users WHERE chat_id=%s
@@ -330,13 +337,11 @@ def cmd_who_is(chat_id, query):
 
     total_users = len(all_users)
 
-    # Ищем в Python с нормализацией
     matches = []
     for user in all_users:
         username = user.get('username') or ''
         username_normalized = normalize_search(username)
 
-        # Проверяем вхождение подстроки
         if query_normalized in username_normalized:
             matches.append(user)
 
@@ -353,9 +358,10 @@ def cmd_who_is(chat_id, query):
     if len(matches) == 1:
         user = matches[0]
         rank_data = get_rank_data(user['rank'])
+        user_name = get_user_name(user)
         return f"""🔍 **Пользователь найден!**
 
-👤 **Имя:** {user['username']}
+👤 **Имя:** {user_name}
 🆔 **ID:** `{user['user_id']}`
 {rank_data['icon']} **Ранг:** {user['rank']}
 💰 **Монеты:** {user['balance']}
@@ -363,18 +369,18 @@ def cmd_who_is(chat_id, query):
 🤝 **Приглашений:** {user['invites_total']}"""
     else:
         text = f"🔍 **Найдено {len(matches)} пользователей по запросу '{query}':**\n\n"
-        for i, user in enumerate(matches[:10], 1):  # Показываем максимум 10
+        for i, user in enumerate(matches[:10], 1):
             rank_data = get_rank_data(user['rank'])
-            text += f"{i}. **{user['username']}** (ID: `{user['user_id']}`) — {rank_data['icon']} {user['rank']}\n"
+            user_name = get_user_name(user)
+            text += f"{i}. **{user_name}** (ID: `{user['user_id']}`) — {rank_data['icon']} {user['rank']}\n"
         if len(matches) > 10:
             text += f"\n... и ещё {len(matches) - 10}"
         return text
 
 
 def cmd_statistics(chat_id, requester_id):
-    """Статистика чата с информацией о запросившем."""
     requester = get_user(chat_id, requester_id)
-    requester_name = requester['username'] if requester else "Неизвестный"
+    requester_name = get_user_name(requester) if requester else "Неизвестный"
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -415,24 +421,29 @@ def cmd_statistics(chat_id, requester_id):
     if top_inviters:
         text += "\n🤝 **Топ-5 по приглашениям:**\n"
         for i, user in enumerate(top_inviters, 1):
-            name = user['username'] or 'Без имени'
+            name = get_user_name(user)
             text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['invites_total']}** приглашений\n"
 
     if top_balances:
         text += "\n💰 **Топ-5 по монетам:**\n"
         for i, user in enumerate(top_balances, 1):
-            name = user['username'] or 'Без имени'
+            name = get_user_name(user)
             text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['balance']}** монет\n"
 
     buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
     return {"text": text, "buttons": buttons}
 
 
-def on_message(chat_id, user_id, text, api_send_func=None):
-    ensure_user(chat_id, user_id)
+def on_message(chat_id, user_id, text, username=None, api_send_func=None):
+    ensure_user(chat_id, user_id, username)
+    if username:
+        update_username(chat_id, user_id, username)
+
     user = get_user(chat_id, user_id)
     if not user:
         return None
+
+    user_name = get_user_name(user)
 
     # КРИТИЧЕСКАЯ ПРОВЕРКА: Если пользователь в муте, игнорируем его сообщения
     if user.get("mute_until"):
@@ -447,15 +458,16 @@ def on_message(chat_id, user_id, text, api_send_func=None):
         add_reputation(chat_id, user_id, penalty["rep_penalty"])
 
         user = get_user(chat_id, user_id)
+        user_name = get_user_name(user)
         is_muted = check_auto_mute(chat_id, user_id)
 
         if is_muted:
-            warning = f"""🚫 **{user['username']}** отправлен в мут на **{MUTE_SETTINGS['auto_mute_duration_hours']} час**!
+            warning = f"""🚫 **{user_name}** отправлен в мут на **{MUTE_SETTINGS['auto_mute_duration_hours']} час**!
 
 Причина: Критически низкая репутация ({user['reputation']}).
 Соблюдайте правила чата! 🙏"""
         else:
-            warning = f"""⚠️ **{user['username']}, нарушение правил!**
+            warning = f"""⚠️ **{user_name}, нарушение правил!**
 
 {penalty['message']}
 ⭐ Репутация: **{penalty['rep_penalty']}** (текущая: {user['reputation']})"""
@@ -471,11 +483,11 @@ def on_message(chat_id, user_id, text, api_send_func=None):
 
     if result == "unmuted" and api_send_func:
         api_send_func(chat_id,
-                      f"✅ **{user['username']}**, твой мут автоматически снят! Репутация восстановлена до безопасного уровня. 🎉")
+                      f"✅ **{user_name}**, твой мут автоматически снят! Репутация восстановлена до безопасного уровня. 🎉")
 
     new_rank = check_and_promote_rank(chat_id, user_id)
     if new_rank and api_send_func:
-        api_send_func(chat_id, f"""🎉 **Поздравляем, {user['username']}!**
+        api_send_func(chat_id, f"""🎉 **Поздравляем, {user_name}!**
 
 Ты повышен до ранга {new_rank['icon']} **{new_rank['name']}**!
 
@@ -485,9 +497,13 @@ def on_message(chat_id, user_id, text, api_send_func=None):
     return None
 
 
-def on_invite(chat_id, inviter_id, new_id, api_send_func=None):
-    ensure_user(chat_id, str(new_id))
-    ensure_user(chat_id, str(inviter_id))
+def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=None, api_send_func=None):
+    ensure_user(chat_id, str(new_id), new_username)
+    ensure_user(chat_id, str(inviter_id), inviter_username)
+    if new_username:
+        update_username(chat_id, str(new_id), new_username)
+    if inviter_username:
+        update_username(chat_id, str(inviter_id), inviter_username)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -512,7 +528,7 @@ def on_invite(chat_id, inviter_id, new_id, api_send_func=None):
     add_reputation(chat_id, str(inviter_id), ECONOMY["invite_rep"])
 
     inviter = get_user(chat_id, str(inviter_id))
-    inviter_name = inviter["username"] if inviter else "Пользователь"
+    inviter_name = get_user_name(inviter)
 
     new_rank = check_and_promote_rank(chat_id, str(inviter_id))
 
@@ -541,7 +557,7 @@ def handle_callback(chat_id, user_id, callback_data):
         return cmd_help(chat_id, user_id)
     if callback_data == "back_to_start":
         user = get_user(chat_id, user_id)
-        return cmd_start(chat_id, user_id, user["username"])
+        return cmd_start(chat_id, user_id, user.get("username"))
 
     if callback_data.startswith("decor_info_"):
         item_id = callback_data.replace("decor_info_", "")
