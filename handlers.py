@@ -445,40 +445,55 @@ def on_message(chat_id, user_id, text, username=None, api_send_func=None):
 
     user_name = get_user_name(user)
 
-    # КРИТИЧЕСКАЯ ПРОВЕРКА: Если пользователь в муте, игнорируем его сообщения
+    # ⬇️ 1. ЖЕЛЕЗОБЕТОННАЯ ПРОВЕРКА МУТА (Самая первая!)
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
-            logger.info(f"[MUTE] Пользователь {user_id} в муте до {mute_time}, сообщение проигнорировано")
+            # Пользователь в муте. Мы отвечаем ему и прерываем обработку.
+            # XP и репутация НЕ начисляются.
+            if api_send_func:
+                api_send_func(chat_id,
+                              f"🚫 **{user_name}**, вы находитесь в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Ваши сообщения игнорируются.")
             return None
 
-    has_profanity, severity = check_profanity(text)
+    # ⬇️ 2. ПРОВЕРКА НА МАТ С ПОДСЧЕТОМ КОЛИЧЕСТВА
+    has_profanity, severity, count = check_profanity(text)
     if has_profanity:
-        penalty = get_penalty(severity)
-        add_reputation(chat_id, user_id, penalty["rep_penalty"])
+        # Штраф умножается на количество матных слов в сообщении!
+        base_penalty = get_penalty(severity)["rep_penalty"]
+        total_penalty = base_penalty * count
 
+        add_reputation(chat_id, user_id, total_penalty)
+
+        # Обновляем данные пользователя после штрафа
         user = get_user(chat_id, user_id)
         user_name = get_user_name(user)
+
+        # ⬇️ 3. ПРОВЕРКА НА АВТО-МУТ ПОСЛЕ ШТРАФА
         is_muted = check_auto_mute(chat_id, user_id)
 
         if is_muted:
-            warning = f"""🚫 **{user_name}** отправлен в мут на **{MUTE_SETTINGS['auto_mute_duration_hours']} час**!
+            warning = f"""🚫 **{user_name}** отправлен в мут на **{MUTE_SETTINGS['auto_mute_duration_hours']} часа**!
 
 Причина: Критически низкая репутация ({user['reputation']}).
 Соблюдайте правила чата! 🙏"""
         else:
             warning = f"""⚠️ **{user_name}, нарушение правил!**
 
-{penalty['message']}
-⭐ Репутация: **{penalty['rep_penalty']}** (текущая: {user['reputation']})"""
+Обнаружено матных слов: **{count}**
+Штраф: **{total_penalty}** репутации
+Текущая репутация: **{user['reputation']}**"""
 
             if 20 <= user['reputation'] < 30:
                 warning += f"\n\n⚠️ **Внимание!** Твоя репутация критически низка! Ещё одно нарушение — и ты получишь мут!"
 
         if api_send_func:
             api_send_func(chat_id, warning)
+
+        # Прерываем обработку: за мат XP не дается!
         return None
 
+    # ⬇️ 4. НАЧИСЛЕНИЕ XP/REP ЗА СООБЩЕНИЕ (только если не мат и не мут)
     result = record_message_and_rep(chat_id, user_id)
 
     if result == "unmuted" and api_send_func:
