@@ -674,6 +674,7 @@ def cmd_help(chat_id, user_id):
 
 ━━━━━━━━━━━━━━━━━━
 👑 **Владелец:**
+• `/передать_владельца <ID>` — Передать права владельца другому участнику
 • `/выдать <ID> <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` — забрать монеты
 • `/назначить <ID> <роль>` — назначить роль
@@ -789,6 +790,31 @@ def cmd_statistics(chat_id, requester_id):
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
+
+def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
+    """Передача прав владельца бота другому участнику."""
+    # 1. Проверяем, является ли вызвавший текущим владельцем
+    if not is_bot_owner(current_owner_id, chat_id):
+        return "❌ Только текущий владелец бота может передать права!"
+
+    # 2. Проверяем, существует ли новый владелец в чате
+    new_owner = get_user(chat_id, new_owner_id)
+    if not new_owner:
+        return "❌ Пользователь с таким ID не найден в этом чате."
+
+    if str(current_owner_id) == str(new_owner_id):
+        return "❌ Вы уже являетесь владельцем!"
+
+    # 3. Обновляем запись в базе данных
+    set_bot_owner(chat_id, new_owner_id)
+
+    # 4. Возвращаем сообщение об успехе
+    new_name = get_user_name(new_owner)
+    return f"""✅ **Права владельца бота успешно переданы!**
+
+👑 Новый владелец: **{new_name}** (ID: `{new_owner_id}`)
+
+Теперь он имеет полный контроль над ботом (выдача монет, назначение ролей, статистика)."""
 
 def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):
     ensure_user(chat_id, user_id, username)

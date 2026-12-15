@@ -249,6 +249,13 @@ def webhook():
                 reply = "❌ Только владелец!"
             else:
                 reply = cmd_statistics(chat_id, user_id)
+        elif text.startswith("/передать_владельца "):
+            args = text.split(maxsplit=1)
+            if len(args) > 1:
+                new_owner_id = args[1].strip()
+                reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
+            else:
+                reply = "❌ Формат: `/передать_владельца <ID>`\n💡 Используй `/кто <ник>`, чтобы узнать ID пользователя."
         elif text.startswith("/кто "):
             reply = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
 
