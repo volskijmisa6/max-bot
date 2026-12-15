@@ -286,22 +286,72 @@ def cmd_unmute(chat_id, user_id, target_id):
     return "❌ Пользователь не найден"
 
 
+# ⬇️ ИСПРАВЛЕННАЯ ФУНКЦИЯ ПОИСКА
+def normalize_search(text):
+    """Нормализует текст для поиска: ё→е, нижний регистр, убирает лишнее."""
+    if not text:
+        return ""
+    text = text.lower()
+    text = text.replace('ё', 'е').replace('й', 'и')
+    return text
+
+
 def cmd_who_is(chat_id, query):
-    query_lower = query.lower().strip()
+    """Поиск пользователя по нику или ID."""
+    query = query.strip()
+
+    # Если запрос — число, ищем по user_id
+    if query.isdigit():
+        user = get_user(chat_id, query)
+        if user:
+            rank_data = get_rank_data(user['rank'])
+            return f"""🔍 **Пользователь найден по ID!**
+
+👤 **Имя:** {user['username']}
+🆔 **ID:** `{user['user_id']}`
+{rank_data['icon']} **Ранг:** {user['rank']}
+💰 **Монеты:** {user['balance']}
+⭐ **Репутация:** {user['reputation']}
+🤝 **Приглашений:** {user['invites_total']}"""
+        else:
+            return f"❌ Пользователь с ID **{query}** не найден в этом чате"
+
+    # Нормализуем запрос (ё→е, нижний регистр)
+    query_normalized = normalize_search(query)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
+            # Получаем всех пользователей чата
             cur.execute("""
                 SELECT user_id, username, rank, balance, reputation, invites_total
-                FROM users WHERE chat_id=%s AND LOWER(username) LIKE %s LIMIT 10
-            """, (str(chat_id), f"%{query_lower}%"))
-            results = cur.fetchall()
+                FROM users WHERE chat_id=%s
+            """, (str(chat_id),))
+            all_users = cur.fetchall()
 
-    if not results:
-        return f"❌ Пользователь с ником **{query}** не найден"
+    total_users = len(all_users)
 
-    if len(results) == 1:
-        user = results[0]
+    # Ищем в Python с нормализацией
+    matches = []
+    for user in all_users:
+        username = user.get('username') or ''
+        username_normalized = normalize_search(username)
+
+        # Проверяем вхождение подстроки
+        if query_normalized in username_normalized:
+            matches.append(user)
+
+    if not matches:
+        return f"""❌ Пользователь с ником **{query}** не найден
+
+📊 Всего пользователей в базе: **{total_users}**
+
+💡 **Подсказки:**
+• Попробуй написать часть ника
+• Используй ID пользователя: `/кто 68361211`
+• Если пользователь новый, он появится в базе после первого сообщения"""
+
+    if len(matches) == 1:
+        user = matches[0]
         rank_data = get_rank_data(user['rank'])
         return f"""🔍 **Пользователь найден!**
 
@@ -312,10 +362,12 @@ def cmd_who_is(chat_id, query):
 ⭐ **Репутация:** {user['reputation']}
 🤝 **Приглашений:** {user['invites_total']}"""
     else:
-        text = f"🔍 **Найдено несколько пользователей по запросу '{query}':**\n\n"
-        for i, user in enumerate(results, 1):
+        text = f"🔍 **Найдено {len(matches)} пользователей по запросу '{query}':**\n\n"
+        for i, user in enumerate(matches[:10], 1):  # Показываем максимум 10
             rank_data = get_rank_data(user['rank'])
             text += f"{i}. **{user['username']}** (ID: `{user['user_id']}`) — {rank_data['icon']} {user['rank']}\n"
+        if len(matches) > 10:
+            text += f"\n... и ещё {len(matches) - 10}"
         return text
 
 
@@ -342,7 +394,6 @@ def cmd_statistics(chat_id, requester_id):
             """, (str(chat_id),))
             top_inviters = cur.fetchall()
 
-            # НОВОЕ: Топ по монетам
             cur.execute("""
                 SELECT user_id, username, balance FROM users 
                 WHERE chat_id=%s AND balance > 0
