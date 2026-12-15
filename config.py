@@ -1,29 +1,28 @@
 # Настройки экономики
 ECONOMY = {
     "message_coins": 1,
-    "message_rep": 1,
-    "message_rep_limit": 20,
+    "message_limit": 20,
     "invite_coins": 100,
-    "invite_rep": 5,
+    "message_cd": 30,
 }
 
-# 15 Ролей с привилегиями
+# 15 Ролей (без репутации!)
 RANKS = [
-    {"id": 0,  "name": "Новичок",       "icon": "🌱", "min_invites": 0,   "min_rep": 0,   "daily_coins": 0,   "perms": []},
-    {"id": 1,  "name": "Ученик",        "icon": "📚", "min_invites": 1,   "min_rep": 10,  "daily_coins": 25,  "perms": ["color_gray"]},
-    {"id": 2,  "name": "Школьник",      "icon": "🎒", "min_invites": 2,   "min_rep": 20,  "daily_coins": 50,  "perms": ["color_gray", "frame_basic"]},
-    {"id": 3,  "name": "Отличник",      "icon": "📝", "min_invites": 3,   "min_rep": 35,  "daily_coins": 75,  "perms": ["color_blue", "play_games"]},
-    {"id": 4,  "name": "Староста",      "icon": "🏫", "min_invites": 5,   "min_rep": 50,  "daily_coins": 100, "perms": ["color_green", "create_poll"]},
-    {"id": 5,  "name": "Выпускник",     "icon": "🎓", "min_invites": 7,   "min_rep": 70,  "daily_coins": 125, "perms": ["color_green", "custom_status", "play_games"]},
-    {"id": 6,  "name": "Активист",      "icon": "🎪", "min_invites": 10,  "min_rep": 90,  "daily_coins": 150, "perms": ["color_purple", "create_event"]},
-    {"id": 7,  "name": "Голос чата",    "icon": "🎤", "min_invites": 15,  "min_rep": 110, "daily_coins": 175, "perms": ["color_purple", "frame_star", "priority_bot"]},
-    {"id": 8,  "name": "Защитник",      "icon": "🛡️", "min_invites": 20,  "min_rep": 130, "daily_coins": 200, "perms": ["color_purple", "frame_star", "report_user"]},
-    {"id": 9,  "name": "Модератор",     "icon": "👮", "min_invites": 30,  "min_rep": 150, "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h", "view_stats"]},
-    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "min_rep": 170, "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_6h", "view_logs"]},
-    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "min_rep": 190, "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_24h", "ban_user"]},
-    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "min_rep": 220, "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "full_control"]},
-    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "min_rep": 250, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "secret_commands"]},
-    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "min_rep": 300, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "absolute_power"]}
+    {"id": 0,  "name": "Новичок",       "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0},
+    {"id": 1,  "name": "Ученик",        "icon": "📚", "min_invites": 1,   "daily_coins": 25,  "perms": ["color_gray"], "work_multiplier": 1.1},
+    {"id": 2,  "name": "Школьник",      "icon": "🎒", "min_invites": 2,   "daily_coins": 50,  "perms": ["color_gray", "frame_basic"], "work_multiplier": 1.2},
+    {"id": 3,  "name": "Отличник",      "icon": "📝", "min_invites": 3,   "daily_coins": 75,  "perms": ["color_blue", "play_games"], "work_multiplier": 1.3},
+    {"id": 4,  "name": "Староста",      "icon": "🏫", "min_invites": 5,   "daily_coins": 100, "perms": ["color_green", "create_poll"], "work_multiplier": 1.5},
+    {"id": 5,  "name": "Выпускник",     "icon": "🎓", "min_invites": 7,   "daily_coins": 125, "perms": ["color_green", "custom_status"], "work_multiplier": 1.7},
+    {"id": 6,  "name": "Активист",      "icon": "🎪", "min_invites": 10,  "daily_coins": 150, "perms": ["color_purple", "create_event"], "work_multiplier": 2.0},
+    {"id": 7,  "name": "Голос чата",    "icon": "🎤", "min_invites": 15,  "daily_coins": 175, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.2},
+    {"id": 8,  "name": "Защитник",      "icon": "🛡️", "min_invites": 20,  "daily_coins": 200, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.5},
+    {"id": 9,  "name": "Модератор",     "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"], "work_multiplier": 3.0},
+    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_6h"], "work_multiplier": 3.5},
+    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_24h"], "work_multiplier": 4.0},
+    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins"], "work_multiplier": 5.0},
+    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend"], "work_multiplier": 6.0},
+    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles"], "work_multiplier": 8.0},
 ]
 
 # Магазин декора
@@ -39,10 +38,84 @@ DECOR_SHOP = {
     "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
 }
 
+# Профессии для /работа
+JOBS = {
+    "kurier":   {"name": "📦 Курьер",        "base_pay": 30,  "cooldown_hours": 4},
+    "tutor":    {"name": "📚 Репетитор",     "base_pay": 60,  "cooldown_hours": 4},
+    "programmer":{"name": "💻 Программист",  "base_pay": 100, "cooldown_hours": 4},
+    "streamer": {"name": "🎥 Стример",       "base_pay": 150, "cooldown_hours": 6},
+    "business": {"name": "💼 Бизнесмен",     "base_pay": 250, "cooldown_hours": 8},
+}
+
+# Питомцы
+PETS = {
+    "hamster":  {"name": "🐹 Хомяк",     "price": 500,  "income_per_hour": 2,  "feed_cost": 20},
+    "cat":      {"name": "🐱 Кот",       "price": 1500, "income_per_hour": 5,  "feed_cost": 50},
+    "dog":      {"name": "🐶 Собака",    "price": 3000, "income_per_hour": 10, "feed_cost": 100},
+    "dragon":   {"name": "🐉 Дракон",    "price": 10000,"income_per_hour": 30, "feed_cost": 300},
+    "unicorn":  {"name": "🦄 Единорог",  "price": 25000,"income_per_hour": 75, "feed_cost": 750},
+}
+
+# Сундуки
+CHESTS = {
+    "wood":   {"name": "🟫 Деревянный сундук", "price": 100,  "rewards": [50, 150, 300], "weights": [60, 30, 10]},
+    "silver": {"name": "⬜ Серебряный сундук", "price": 500,  "rewards": [200, 800, 2000], "weights": [50, 35, 15]},
+    "gold":   {"name": "🟨 Золотой сундук",    "price": 2000, "rewards": [1000, 5000, 15000], "weights": [40, 40, 20]},
+}
+
+# Ежедневные квесты
+QUEST_POOL = [
+    {"id": "msg10",   "desc": "Написать 10 сообщений",        "target": 10, "reward": 50},
+    {"id": "msg50",   "desc": "Написать 50 сообщений",        "target": 50, "reward": 200},
+    {"id": "invite1", "desc": "Пригласить 1 друга",           "target": 1,  "reward": 150},
+    {"id": "work1",   "desc": "Сходить на работу",            "target": 1,  "reward": 100},
+    {"id": "work3",   "desc": "Сходить на работу 3 раза",     "target": 3,  "reward": 300},
+    {"id": "gift1",   "desc": "Сделать подарок другу",        "target": 1,  "reward": 75},
+    {"id": "chest1",  "desc": "Открыть 1 сундук",             "target": 1,  "reward": 50},
+    {"id": "casino1", "desc": "Сыграть в казино",             "target": 1,  "reward": 100},
+    {"id": "feed1",   "desc": "Покормить питомца",            "target": 1,  "reward": 50},
+]
+
+# Бонусы за серии входов
+STREAK_BONUSES = [
+    (1, 10), (3, 30), (7, 100), (14, 250), (30, 600), (60, 1500), (100, 3000), (365, 10000)
+]
+
+# Казино
+CASINO = {
+    "min_bet": 10,
+    "roulette_multipliers": [0, 2, 0, 3, 0, 2, 0, 5, 0, 2],  # 10 ячеек
+    "dice_range": [1, 6],
+}
+
+# Достижения
+ACHIEVEMENTS = {
+    "first_coin":    {"name": "Первая монета",       "desc": "Заработай первую монету",         "icon": "💰", "reward": 50},
+    "rich_1k":       {"name": "Тысячник",            "desc": "Накопи 1000 монет",               "icon": "💎", "reward": 200},
+    "rich_10k":      {"name": "Богач",               "desc": "Накопи 10000 монет",              "icon": "💎", "reward": 1000},
+    "rich_100k":     {"name": "Магнат",              "desc": "Накопи 100000 монет",             "icon": "💎", "reward": 10000},
+    "first_invite":  {"name": "Социальный",          "desc": "Пригласи первого друга",          "icon": "🤝", "reward": 100},
+    "inviter_10":    {"name": "Рекрутер",            "desc": "Пригласи 10 друзей",              "icon": "🤝", "reward": 500},
+    "inviter_50":    {"name": "Вербовщик",           "desc": "Пригласи 50 друзей",              "icon": "🤝", "reward": 2500},
+    "streak_7":      {"name": "Неделька",            "desc": "Серия входов 7 дней",             "icon": "🔥", "reward": 200},
+    "streak_30":     {"name": "Месяц без пропусков", "desc": "Серия входов 30 дней",            "icon": "🔥", "reward": 1000},
+    "streak_100":    {"name": "Железная воля",       "desc": "Серия входов 100 дней",           "icon": "🔥", "reward": 5000},
+    "worker_10":     {"name": "Трудоголик",          "desc": "Сходи на работу 10 раз",          "icon": "💼", "reward": 300},
+    "worker_100":    {"name": "Карьерист",           "desc": "Сходи на работу 100 раз",         "icon": "💼", "reward": 3000},
+    "gambler_10":    {"name": "Азартный",            "desc": "Сыграй в казино 10 раз",          "icon": "🎰", "reward": 200},
+    "pet_owner":     {"name": "Зоолов",              "desc": "Заведи первого питомца",          "icon": "🐾", "reward": 150},
+    "pet_collector": {"name": "Ноев ковчег",         "desc": "Собери 5 разных питомцев",        "icon": "🐾", "reward": 5000},
+    "chest_opener":  {"name": "Кладоискатель",       "desc": "Открой 10 сундуков",              "icon": "📦", "reward": 300},
+    "gifter":        {"name": "Щедрая душа",         "desc": "Сделай 10 подарков",              "icon": "🎁", "reward": 500},
+    "decorator":     {"name": "Модник",              "desc": "Купи 3 предмета декора",          "icon": "🎨", "reward": 400},
+    "rank_5":        {"name": "Староста",            "desc": "Достигни ранга Староста",         "icon": "🏅", "reward": 500},
+    "rank_10":       {"name": "Модератор",           "desc": "Достигни ранга Модератор",        "icon": "🏅", "reward": 2000},
+}
+
 # Анти-фарм
 ANTIFARM = {
-    "daily_message_rep_limit": 20,
-    "message_rep_cd": 30,
+    "daily_message_limit": 20,
+    "message_cd": 30,
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"

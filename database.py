@@ -3,6 +3,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+import random
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
@@ -28,7 +29,6 @@ def init_db():
                     username TEXT,
                     balance INTEGER DEFAULT 0,
                     rank TEXT DEFAULT 'Новичок',
-                    reputation INTEGER DEFAULT 50,
                     invites_total INTEGER DEFAULT 0,
                     mute_until TIMESTAMP,
                     decor_color TEXT DEFAULT '',
@@ -37,6 +37,17 @@ def init_db():
                     last_daily_claim DATE,
                     messages_today INTEGER DEFAULT 0,
                     last_message_at TIMESTAMP,
+                    streak INTEGER DEFAULT 0,
+                    last_streak_date DATE,
+                    work_count INTEGER DEFAULT 0,
+                    last_work_at TIMESTAMP,
+                    casino_plays INTEGER DEFAULT 0,
+                    chests_opened INTEGER DEFAULT 0,
+                    gifts_sent INTEGER DEFAULT 0,
+                    achievements TEXT DEFAULT '',
+                    daily_quests TEXT DEFAULT '',
+                    daily_quests_progress TEXT DEFAULT '',
+                    quests_reset_date DATE,
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
@@ -57,7 +68,6 @@ def init_db():
                     assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
 
-                -- НОВАЯ ТАБЛИЦА: Хранит ID последних сообщений для reply-мутов
                 CREATE TABLE IF NOT EXISTS recent_messages (
                     id SERIAL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
@@ -66,16 +76,32 @@ def init_db():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(chat_id, message_id)
                 );
+                CREATE INDEX IF NOT EXISTS idx_recent_messages_mid ON recent_messages(chat_id, message_id);
 
-                CREATE INDEX IF NOT EXISTS idx_recent_messages_mid 
-                ON recent_messages(chat_id, message_id);
+                CREATE TABLE IF NOT EXISTS pets (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    pet_type TEXT NOT NULL,
+                    name TEXT,
+                    last_fed TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(chat_id, user_id, pet_type)
+                );
+
+                CREATE TABLE IF NOT EXISTS auction (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    item_name TEXT NOT NULL,
+                    item_type TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    current_bid INTEGER DEFAULT 0,
+                    current_bidder TEXT,
+                    ends_at TIMESTAMP NOT NULL,
+                    status TEXT DEFAULT 'active'
+                );
             """)
 
-            # Автоочистка сообщений старше 7 дней
-            cur.execute("""
-                DELETE FROM recent_messages 
-                WHERE created_at < NOW() - INTERVAL '7 days'
-            """)
+            cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
 
 
 @contextmanager
@@ -108,14 +134,12 @@ def ensure_user(chat_id, user_id, username=None):
 
 
 def update_username(chat_id, user_id, username):
-    if not username:
-        return
+    if not username: return
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                UPDATE users SET username = %s 
-                WHERE chat_id=%s AND user_id=%s AND (username IS NULL OR username != %s)
-            """, (username, str(chat_id), str(user_id), username))
+            cur.execute("""UPDATE users SET username = %s 
+                WHERE chat_id=%s AND user_id=%s AND (username IS NULL OR username != %s)""",
+                        (username, str(chat_id), str(user_id), username))
 
 
 def add_balance(chat_id, user_id, amount):
@@ -131,13 +155,6 @@ def spend(chat_id, user_id, amount):
             cur.execute("UPDATE users SET balance = balance - %s WHERE chat_id=%s AND user_id=%s AND balance >= %s",
                         (amount, str(chat_id), str(user_id), amount))
             return cur.rowcount > 0
-
-
-def add_reputation(chat_id, user_id, delta):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE users SET reputation = reputation + %s WHERE chat_id=%s AND user_id=%s",
-                        (delta, str(chat_id), str(user_id)))
 
 
 def set_rank(chat_id, user_id, rank_name):
@@ -170,9 +187,51 @@ def update_decor(chat_id, user_id, decor_type, decor_value):
                         (decor_value, str(chat_id), str(user_id)))
 
 
-def record_message_and_rep(chat_id, user_id):
-    """Начисляет репутацию за сообщение. Упрощённая версия без авто-мута."""
-    from config import ECONOMY, ANTIFARM
+def update_streak(chat_id, user_id):
+    """Обновляет серию входов. Возвращает (новый streak, бонус)."""
+    from config import STREAK_BONUSES
+    today = datetime.now().date().isoformat()
+    yesterday = (datetime.now() - timedelta(days=1)).date().isoformat()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT streak, last_streak_date FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            user = cur.fetchone()
+            if not user: return 0, 0
+
+            current_streak = user["streak"] or 0
+            last_date = user["last_streak_date"]
+
+            if str(last_date) == today:
+                return current_streak, 0
+
+            if str(last_date) == yesterday:
+                new_streak = current_streak + 1
+            else:
+                new_streak = 1
+
+            # Считаем бонус
+            bonus = 0
+            for days, reward in STREAK_BONUSES:
+                if new_streak == days:
+                    bonus = reward
+                    break
+
+            cur.execute("""UPDATE users SET streak = %s, last_streak_date = %s 
+                          WHERE chat_id=%s AND user_id=%s""",
+                        (new_streak, today, str(chat_id), str(user_id)))
+
+            if bonus > 0:
+                cur.execute("UPDATE users SET balance = balance + %s WHERE chat_id=%s AND user_id=%s",
+                            (bonus, str(chat_id), str(user_id)))
+
+            return new_streak, bonus
+
+
+def record_message(chat_id, user_id):
+    """Записывает сообщение и начисляет монеты. Возвращает количество начисленных монет."""
+    from config import ECONOMY
     today = datetime.now().date().isoformat()
     now = datetime.now()
 
@@ -180,13 +239,13 @@ def record_message_and_rep(chat_id, user_id):
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
             user = cur.fetchone()
-            if not user: return "ok"
+            if not user: return 0
 
             # Проверка кулдауна
             if user["last_message_at"]:
                 last_msg = parse_datetime(user["last_message_at"])
-                if (now - last_msg).total_seconds() < ANTIFARM["message_rep_cd"]:
-                    return "cooldown"
+                if (now - last_msg).total_seconds() < ECONOMY["message_cd"]:
+                    return 0
 
             # Сброс дневного счётчика
             if user.get("last_daily_claim") != today:
@@ -195,56 +254,36 @@ def record_message_and_rep(chat_id, user_id):
                     (today, str(chat_id), str(user_id)))
                 user["messages_today"] = 0
 
-            # Начисление репутации
-            if user["messages_today"] < ANTIFARM["daily_message_rep_limit"]:
-                cur.execute("""
-                    UPDATE users SET 
-                        reputation = reputation + %s,
-                        messages_today = messages_today + 1,
-                        last_message_at = %s
-                    WHERE chat_id=%s AND user_id=%s
-                """, (ECONOMY["message_rep"], now, str(chat_id), str(user_id)))
-            else:
-                cur.execute("UPDATE users SET last_message_at = %s WHERE chat_id=%s AND user_id=%s",
-                            (now, str(chat_id), str(user_id)))
+            if user["messages_today"] >= ECONOMY["daily_message_limit"]:
+                return 0
 
-            return "ok"
+            cur.execute("""UPDATE users SET 
+                balance = balance + %s,
+                messages_today = messages_today + 1,
+                last_message_at = %s
+                WHERE chat_id=%s AND user_id=%s""",
+                        (ECONOMY["message_coins"], now, str(chat_id), str(user_id)))
 
+            return ECONOMY["message_coins"]
 
-# ⬇️ НОВЫЕ ФУНКЦИИ для reply-мутов
 
 def save_recent_message(chat_id, message_id, user_id):
-    """Сохраняет ID сообщения и его автора для возможности reply-мута."""
-    if not message_id:
-        return
+    if not message_id: return
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                INSERT INTO recent_messages (chat_id, message_id, user_id)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (chat_id, message_id) DO NOTHING
-            """, (str(chat_id), str(message_id), str(user_id)))
+            cur.execute("""INSERT INTO recent_messages (chat_id, message_id, user_id)
+                VALUES (%s, %s, %s) ON CONFLICT (chat_id, message_id) DO NOTHING""",
+                        (str(chat_id), str(message_id), str(user_id)))
 
 
 def get_message_author(chat_id, message_id):
-    """Возвращает user_id автора сообщения по его ID."""
-    if not message_id:
-        return None
+    if not message_id: return None
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                SELECT user_id FROM recent_messages 
-                WHERE chat_id=%s AND message_id=%s
-            """, (str(chat_id), str(message_id)))
+            cur.execute("SELECT user_id FROM recent_messages WHERE chat_id=%s AND message_id=%s",
+                        (str(chat_id), str(message_id)))
             result = cur.fetchone()
             return result["user_id"] if result else None
-
-
-def get_all_users(chat_id):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
-            return cur.fetchall()
 
 
 def has_perm(chat_id, user_id, perm):
@@ -266,13 +305,306 @@ def get_bot_owner(chat_id):
 def set_bot_owner(chat_id, owner_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                INSERT INTO bot_owners (chat_id, owner_id) 
-                VALUES (%s, %s)
-                ON CONFLICT (chat_id) DO UPDATE SET owner_id = %s
-            """, (str(chat_id), str(owner_id), str(owner_id)))
+            cur.execute("""INSERT INTO bot_owners (chat_id, owner_id) VALUES (%s, %s)
+                ON CONFLICT (chat_id) DO UPDATE SET owner_id = %s""",
+                        (str(chat_id), str(owner_id), str(owner_id)))
 
 
 def is_bot_owner(user_id, chat_id):
     owner_id = get_bot_owner(chat_id)
     return owner_id == str(user_id)
+
+
+# === КВЕСТЫ ===
+def init_daily_quests(chat_id, user_id):
+    """Инициализирует ежедневные квесты."""
+    from config import QUEST_POOL
+    today = datetime.now().date().isoformat()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT quests_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            user = cur.fetchone()
+            if user and user["quests_reset_date"] == today:
+                return
+
+            # Выбираем 3 случайных квеста
+            quests = random.sample(QUEST_POOL, 3)
+            quest_ids = ",".join([q["id"] for q in quests])
+            progress = ",".join(["0"] * 3)
+
+            cur.execute("""UPDATE users SET daily_quests = %s, daily_quests_progress = %s, quests_reset_date = %s
+                WHERE chat_id=%s AND user_id=%s""",
+                        (quest_ids, progress, today, str(chat_id), str(user_id)))
+
+
+def get_user_quests(chat_id, user_id):
+    """Возвращает текущие квесты пользователя."""
+    from config import QUEST_POOL, QUEST_POOL as QP
+    user = get_user(chat_id, user_id)
+    if not user or not user.get("daily_quests"):
+        init_daily_quests(chat_id, user_id)
+        user = get_user(chat_id, user_id)
+
+    quest_ids = (user["daily_quests"] or "").split(",")
+    progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+
+    quests = []
+    for i, qid in enumerate(quest_ids):
+        quest_data = next((q for q in QUEST_POOL if q["id"] == qid), None)
+        if quest_data:
+            quests.append({
+                **quest_data,
+                "progress": int(progress[i]) if i < len(progress) else 0,
+                "completed": int(progress[i]) >= quest_data["target"] if i < len(progress) else False
+            })
+    return quests
+
+
+def update_quest_progress(chat_id, user_id, quest_id, amount=1):
+    """Обновляет прогресс квеста."""
+    from config import QUEST_POOL
+    user = get_user(chat_id, user_id)
+    if not user or not user.get("daily_quests"): return None
+
+    quest_ids = (user["daily_quests"] or "").split(",")
+    progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+
+    if quest_id not in quest_ids: return None
+
+    idx = quest_ids.index(quest_id)
+    quest_data = next((q for q in QUEST_POOL if q["id"] == quest_id), None)
+    if not quest_data: return None
+
+    current = int(progress[idx]) if idx < len(progress) else 0
+    new_progress = min(current + amount, quest_data["target"])
+    progress[idx] = str(new_progress)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET daily_quests_progress = %s WHERE chat_id=%s AND user_id=%s""",
+                        (",".join(progress), str(chat_id), str(user_id)))
+
+    if new_progress == quest_data["target"] and current < quest_data["target"]:
+        return quest_data
+    return None
+
+
+def claim_quest_reward(chat_id, user_id, quest_idx):
+    """Забирает награду за выполненный квест."""
+    from config import QUEST_POOL
+    user = get_user(chat_id, user_id)
+    if not user: return None
+
+    quest_ids = (user["daily_quests"] or "").split(",")
+    progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+
+    if quest_idx >= len(quest_ids): return None
+
+    quest_id = quest_ids[quest_idx]
+    quest_data = next((q for q in QUEST_POOL if q["id"] == quest_id), None)
+    if not quest_data: return None
+
+    current = int(progress[quest_idx])
+    if current < quest_data["target"]: return None
+
+    # Проверяем, не забрали ли уже награду (помечаем как -1)
+    if current < 0: return None
+
+    # Выдаём награду
+    add_balance(chat_id, user_id, quest_data["reward"])
+
+    # Помечаем квест как забранный
+    progress[quest_idx] = "-1"
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET daily_quests_progress = %s WHERE chat_id=%s AND user_id=%s""",
+                        (",".join(progress), str(chat_id), str(user_id)))
+
+    return quest_data
+
+
+# === ПИТОМЦЫ ===
+def get_user_pets(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM pets WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
+            return cur.fetchall()
+
+
+def buy_pet(chat_id, user_id, pet_type, pet_name):
+    from config import PETS
+    if pet_type not in PETS: return False, "Питомец не найден"
+
+    pet = PETS[pet_type]
+    if not spend(chat_id, user_id, pet["price"]):
+        return False, "Недостаточно монет"
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            try:
+                cur.execute("""INSERT INTO pets (chat_id, user_id, pet_type, name) 
+                    VALUES (%s, %s, %s, %s)""",
+                            (str(chat_id), str(user_id), pet_type, pet_name or pet["name"]))
+                return True, "Питомец куплен!"
+            except psycopg2.IntegrityError:
+                add_balance(chat_id, user_id, pet["price"])
+                return False, "У тебя уже есть такой питомец"
+
+
+def feed_pet(chat_id, user_id, pet_type):
+    from config import PETS
+    if pet_type not in PETS: return False, "Питомец не найден"
+
+    pet = PETS[pet_type]
+    if not spend(chat_id, user_id, pet["feed_cost"]):
+        return False, "Недостаточно монет"
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE pets SET last_fed = CURRENT_TIMESTAMP 
+                WHERE chat_id=%s AND user_id=%s AND pet_type=%s""",
+                        (str(chat_id), str(user_id), pet_type))
+            if cur.rowcount == 0:
+                add_balance(chat_id, user_id, pet["feed_cost"])
+                return False, "У тебя нет такого питомца"
+    return True, "Питомец накормлен!"
+
+
+def collect_pet_income(chat_id, user_id):
+    """Собирает пассивный доход от питомцев."""
+    from config import PETS
+    pets = get_user_pets(chat_id, user_id)
+    if not pets: return 0
+
+    total_income = 0
+    now = datetime.now()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            for pet in pets:
+                pet_data = PETS.get(pet["pet_type"])
+                if not pet_data: continue
+
+                last_fed = parse_datetime(pet["last_fed"])
+                if not last_fed: continue
+
+                hours = (now - last_fed).total_seconds() / 3600
+                if hours < 0: continue
+                if hours > 24: hours = 24  # Максимум 24 часа дохода
+
+                income = int(pet_data["income_per_hour"] * hours)
+                if income > 0:
+                    total_income += income
+                    cur.execute("""UPDATE pets SET last_fed = CURRENT_TIMESTAMP 
+                        WHERE chat_id=%s AND user_id=%s AND pet_type=%s""",
+                                (str(chat_id), str(user_id), pet["pet_type"]))
+
+    if total_income > 0:
+        add_balance(chat_id, user_id, total_income)
+
+    return total_income
+
+
+# === АУКЦИОН ===
+def get_active_auction(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT * FROM auction 
+                WHERE chat_id=%s AND status='active' AND ends_at > NOW()
+                ORDER BY ends_at DESC LIMIT 1""", (str(chat_id),))
+            return cur.fetchone()
+
+
+def place_bid(chat_id, user_id, amount):
+    auction = get_active_auction(chat_id)
+    if not auction: return False, "Сейчас нет активного аукциона"
+
+    if amount <= auction["current_bid"]:
+        return False, f"Ставка должна быть больше {auction['current_bid']}"
+
+    user = get_user(chat_id, user_id)
+    if user["balance"] < amount:
+        return False, "Недостаточно монет"
+
+    # Возвращаем предыдущему bidder его ставку
+    if auction["current_bidder"]:
+        add_balance(chat_id, auction["current_bidder"], auction["current_bid"])
+
+    # Списываем у нового bidder
+    spend(chat_id, user_id, amount)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE auction SET current_bid = %s, current_bidder = %s 
+                WHERE id = %s""", (amount, str(user_id), auction["id"]))
+
+    return True, f"Ставка {amount} принята!"
+
+
+# === ДОСТИЖЕНИЯ ===
+def check_achievements(chat_id, user_id):
+    from config import ACHIEVEMENTS
+    user = get_user(chat_id, user_id)
+    if not user: return []
+
+    unlocked = set((user["achievements"] or "").split(",")) - {""}
+    newly = []
+
+    for key, ach in ACHIEVEMENTS.items():
+        if key in unlocked: continue
+        if check_achievement_condition(chat_id, user_id, key, user):
+            unlock_achievement(chat_id, user_id, key, ach)
+            newly.append((key, ach))
+
+    return newly
+
+
+def check_achievement_condition(chat_id, user_id, key, user):
+    if key == "first_coin": return user["balance"] >= 1
+    if key == "rich_1k": return user["balance"] >= 1000
+    if key == "rich_10k": return user["balance"] >= 10000
+    if key == "rich_100k": return user["balance"] >= 100000
+    if key == "first_invite": return user["invites_total"] >= 1
+    if key == "inviter_10": return user["invites_total"] >= 10
+    if key == "inviter_50": return user["invites_total"] >= 50
+    if key == "streak_7": return (user["streak"] or 0) >= 7
+    if key == "streak_30": return (user["streak"] or 0) >= 30
+    if key == "streak_100": return (user["streak"] or 0) >= 100
+    if key == "worker_10": return (user["work_count"] or 0) >= 10
+    if key == "worker_100": return (user["work_count"] or 0) >= 100
+    if key == "gambler_10": return (user["casino_plays"] or 0) >= 10
+    if key == "pet_owner": return len(get_user_pets(chat_id, user_id)) >= 1
+    if key == "pet_collector": return len(get_user_pets(chat_id, user_id)) >= 5
+    if key == "chest_opener": return (user["chests_opened"] or 0) >= 10
+    if key == "gifter": return (user["gifts_sent"] or 0) >= 10
+    if key == "decorator":
+        return sum(1 for t in ["color", "frame", "title"] if user.get(f"decor_{t}")) >= 3
+    if key == "rank_5":
+        from config import RANKS
+        return RANKS.index(next(r for r in RANKS if r["name"] == user["rank"])) >= 4
+    if key == "rank_10":
+        from config import RANKS
+        return RANKS.index(next(r for r in RANKS if r["name"] == user["rank"])) >= 9
+    return False
+
+
+def unlock_achievement(chat_id, user_id, key, ach):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT achievements FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            achs = set((row["achievements"] or "").split(",")) - {""}
+            achs.add(key)
+            cur.execute("""UPDATE users SET achievements=%s, balance=balance+%s 
+                WHERE chat_id=%s AND user_id=%s""",
+                        (",".join(achs), ach["reward"], str(chat_id), str(user_id)))
+
+
+def get_all_users(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
+            return cur.fetchall()

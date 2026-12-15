@@ -1,82 +1,84 @@
-from database import (get_user, ensure_user, add_balance, spend, add_reputation,
-                      set_rank, set_mute, remove_mute, update_decor,
-                      record_message_and_rep, get_all_users,
-                      has_perm, parse_datetime, get_conn, update_username,
-                      get_message_author)
-from config import RANKS, DECOR_SHOP, ECONOMY
+from database import (get_user, ensure_user, add_balance, spend, set_rank, set_mute, remove_mute,
+                      update_decor, record_message, get_message_author, has_perm, parse_datetime,
+                      get_conn, update_username, update_streak, save_recent_message,
+                      init_daily_quests, get_user_quests, update_quest_progress, claim_quest_reward,
+                      get_user_pets, buy_pet, feed_pet, collect_pet_income,
+                      get_active_auction, place_bid, check_achievements, get_all_users)
+from config import RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO, ACHIEVEMENTS
 from datetime import datetime, timedelta
 import logging
+import random
 
 logger = logging.getLogger(__name__)
 
 
 def get_display_name(user):
-    name = user.get("username")
-    if not name:
-        name = f"Пользователь (ID: {user.get('user_id', '?')})"
-    if user.get("decor_frame"):
-        name = f"『{name}』"
+    name = user.get("username") or f"ID:{user.get('user_id', '?')}"
+    if user.get("decor_frame"): name = f"『{name}』"
     if user.get("decor_title"):
-        title_map = {
-            "title_creator": "✨ Создатель",
-            "title_legend": "🌟 Легенда",
-            "title_god": "👽 Бог"
-        }
-        title = title_map.get(user["decor_title"], user["decor_title"])
-        name += f"\n_{title}_"
+        title_map = {"title_creator": "✨ Создатель", "title_legend": "🌟 Легенда", "title_god": "👽 Бог"}
+        name += f"\n_{title_map.get(user['decor_title'], user['decor_title'])}_"
     return name
 
 
 def get_user_name(user):
-    name = user.get("username") if user else None
-    if not name:
-        return f"Пользователь (ID: {user.get('user_id', '?') if user else '?'})"
-    return name
+    if not user: return "Пользователь"
+    return user.get("username") or f"ID:{user.get('user_id', '?')}"
 
 
 def get_rank_data(rank_name):
     for r in RANKS:
-        if r["name"] == rank_name:
-            return r
+        if r["name"] == rank_name: return r
     return RANKS[0]
 
 
 def check_and_promote_rank(chat_id, user_id):
     user = get_user(chat_id, user_id)
-    if not user:
-        return None
-
+    if not user: return None
     current_rank = get_rank_data(user["rank"])
     current_id = current_rank["id"]
-
     for next_rank in RANKS[current_id + 1:]:
-        if (user["invites_total"] >= next_rank["min_invites"] and
-                user["reputation"] >= next_rank["min_rep"]):
+        if user["invites_total"] >= next_rank["min_invites"]:
             set_rank(chat_id, user_id, next_rank["name"])
             return next_rank
-
     return None
 
 
 def cmd_start(chat_id, user_id, username):
     ensure_user(chat_id, user_id, username)
-    if username:
-        update_username(chat_id, user_id, username)
+    if username: update_username(chat_id, user_id, username)
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
-    display_name = get_display_name(user)
 
-    text = f"""👋 **Привет, {display_name}!**
+    # Обновляем серию
+    new_streak, streak_bonus = update_streak(chat_id, user_id)
+
+    # Собираем доход от питомцев
+    pet_income = collect_pet_income(chat_id, user_id)
+
+    # Обновляем пользователя
+    user = get_user(chat_id, user_id)
+
+    text = f"""👋 **Привет, {get_display_name(user)}!**
 
 💰 Баланс: **{user['balance']}** монет
-⭐ Репутация: **{user['reputation']}**
 {rank_data['icon']} Ранг: **{user['rank']}**
 🤝 Приглашений: **{user['invites_total']}**
+🔥 Серия входов: **{new_streak}** дней"""
 
-Выбери действие:"""
+    if streak_bonus > 0:
+        text += f"\n🎁 Бонус за серию: **+{streak_bonus}** монет!"
+    if pet_income > 0:
+        text += f"\n🐾 Доход от питомцев: **+{pet_income}** монет!"
+
     buttons = [
-        [{"type": "callback", "text": "🛍 Магазин декора", "payload": "shop"}],
-        [{"type": "callback", "text": "👤 Мой профиль", "payload": "profile"}],
+        [{"type": "callback", "text": "🛍 Магазин", "payload": "shop"}],
+        [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
+        [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
+        [{"type": "callback", "text": "🎰 Казино", "payload": "casino_menu"}],
+        [{"type": "callback", "text": "🐾 Питомцы", "payload": "pets"}],
+        [{"type": "callback", "text": "📦 Сундуки", "payload": "chests"}],
+        [{"type": "callback", "text": "👤 Профиль", "payload": "profile"}],
         [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
     return {"text": text, "buttons": buttons}
@@ -84,20 +86,21 @@ def cmd_start(chat_id, user_id, username):
 
 def cmd_profile(chat_id, user_id):
     user = get_user(chat_id, user_id)
-    if not user:
-        return "❌ Пользователь не найден"
-
+    if not user: return "❌ Пользователь не найден"
     rank_data = get_rank_data(user["rank"])
-    display_name = get_display_name(user)
     next_rank = RANKS[rank_data["id"] + 1] if rank_data["id"] < len(RANKS) - 1 else None
 
-    text = f"""👤 **Профиль пользователя**
+    text = f"""👤 **Профиль**
 
-{rank_data['icon']} **{display_name}**
+{rank_data['icon']} **{get_display_name(user)}**
 🏅 Ранг: **{user['rank']}**
 💰 Монеты: **{user['balance']}**
-⭐ Репутация: **{user['reputation']}**
-🤝 Приглашено друзей: **{user['invites_total']}**
+🤝 Приглашений: **{user['invites_total']}**
+🔥 Серия входов: **{user['streak'] or 0}** дней
+💼 Работ выполнено: **{user['work_count'] or 0}**
+🎰 Игр в казино: **{user['casino_plays'] or 0}**
+📦 Сундуков открыто: **{user['chests_opened'] or 0}**
+🎁 Подарков отправлено: **{user['gifts_sent'] or 0}**
 🎁 Ежедневный бонус: **{rank_data['daily_coins']}** монет"""
 
     if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
@@ -106,107 +109,416 @@ def cmd_profile(chat_id, user_id):
 
     if next_rank:
         invites_needed = max(0, next_rank["min_invites"] - user["invites_total"])
-        rep_needed = max(0, next_rank["min_rep"] - user["reputation"])
-        text += f"\n\n📈 **До следующего ранга ({next_rank['icon']} {next_rank['name']}):**"
-        text += f"\n• Приглашений: {invites_needed} ещё"
-        text += f"\n• Репутации: {rep_needed} ещё"
+        text += f"\n\n📈 **До {next_rank['icon']} {next_rank['name']}:** {invites_needed} приглашений"
     else:
-        text += "\n\n👑 Ты достиг максимального ранга!"
+        text += "\n\n👑 Максимальный ранг достигнут!"
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
 def cmd_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
-    rank_data = get_rank_data(user["rank"])
-    rank_id = rank_data["id"]
+    rank_id = get_rank_data(user["rank"])["id"]
 
     text = f"""🛍 **Магазин декора**
-💰 Твой баланс: **{user['balance']}** монет
-{rank_data['icon']} Твой ранг: **{user['rank']}**
-
-Выбери предмет:"""
+💰 Баланс: **{user['balance']}** монет"""
 
     buttons = []
     for item_id, item in DECOR_SHOP.items():
         owned = user.get(f"decor_{item['type']}") == item_id
-        can_buy = rank_id >= item["min_rank"] and user["balance"] >= item["price"]
-
         if owned:
             status = "✅"
         elif rank_id < item["min_rank"]:
-            req_rank = RANKS[item["min_rank"]]["name"]
-            status = f"🔒 {req_rank}"
+            status = f"🔒 {RANKS[item['min_rank']]['name']}"
         else:
             status = f"💎 {item['price']}"
-
         buttons.append([{"type": "callback", "text": f"{item['name']} — {status}", "payload": f"decor_info_{item_id}"}])
-
     buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
 
 
 def cmd_decor_info(chat_id, user_id, item_id):
-    if item_id not in DECOR_SHOP:
-        return "❌ Предмет не найдено"
-
+    if item_id not in DECOR_SHOP: return "❌ Не найдено"
     item = DECOR_SHOP[item_id]
     user = get_user(chat_id, user_id)
-    rank_data = get_rank_data(user["rank"])
-    rank_id = rank_data["id"]
+    rank_id = get_rank_data(user["rank"])["id"]
     owned = user.get(f"decor_{item['type']}") == item_id
 
-    req_rank = RANKS[item["min_rank"]]
-
     text = f"""🎨 **{item['name']}**
-
 💰 Цена: **{item['price']}** монет
-{req_rank['icon']} Требуемый ранг: **{req_rank['name']}**
-
-💰 Твой баланс: **{user['balance']}** монет
-{rank_data['icon']} Твой ранг: **{user['rank']}**"""
+{RANKS[item['min_rank']]['icon']} Нужен ранг: **{RANKS[item['min_rank']]['name']}**"""
 
     buttons = []
     if owned:
-        text += "\n\n✅ У тебя уже есть этот предмет!"
+        text += "\n✅ Уже куплено!"
         buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
     elif rank_id < item["min_rank"]:
-        text += f"\n\n❌ Нужен ранг **{req_rank['name']}** или выше"
+        text += f"\n❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
         buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
     elif user["balance"] < item["price"]:
-        text += f"\n\n❌ Недостаточно монет (нужно ещё {item['price'] - user['balance']})"
+        text += f"\n❌ Не хватает {item['price'] - user['balance']} монет"
         buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
     else:
         buttons.append(
-            [{"type": "callback", "text": f"✅ Купить за {item['price']} монет", "payload": f"buy_decor_{item_id}"}])
+            [{"type": "callback", "text": f"✅ Купить за {item['price']}", "payload": f"buy_decor_{item_id}"}])
         buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
-
     return {"text": text, "buttons": buttons}
 
 
 def cmd_buy_decor(chat_id, user_id, item_id):
-    if item_id not in DECOR_SHOP:
-        return "❌ Предмет не найден"
-
     item = DECOR_SHOP[item_id]
     user = get_user(chat_id, user_id)
-    rank_data = get_rank_data(user["rank"])
-    rank_id = rank_data["id"]
+    rank_id = get_rank_data(user["rank"])["id"]
 
-    if user.get(f"decor_{item['type']}") == item_id:
-        return "❌ У тебя уже есть этот предмет!"
-
-    if rank_id < item["min_rank"]:
-        req_rank = RANKS[item["min_rank"]]["name"]
-        return f"❌ Нужен ранг **{req_rank}** или выше!"
-
-    if user["balance"] < item["price"]:
-        return f"❌ Недостаточно монет! Нужно ещё {item['price'] - user['balance']}"
-
+    if user.get(f"decor_{item['type']}") == item_id: return "❌ Уже куплено!"
+    if rank_id < item["min_rank"]: return f"❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
     if spend(chat_id, user_id, item["price"]):
         update_decor(chat_id, user_id, item["type"], item_id)
-        return f"✅ Ты купил **{item['name']}** за {item['price']} монет!"
-    return "❌ Ошибка покупки"
+        update_quest_progress(chat_id, user_id, "chest1", 0)  # Не квест, но для статистики
+        return f"✅ Куплено: **{item['name']}**!"
+    return "❌ Недостаточно монет"
+
+
+def cmd_quests(chat_id, user_id):
+    init_daily_quests(chat_id, user_id)
+    quests = get_user_quests(chat_id, user_id)
+
+    text = "📜 **Ежедневные квесты**\n\n"
+    buttons = []
+
+    for i, q in enumerate(quests):
+        status = "✅" if q["completed"] else f"({q['progress']}/{q['target']})"
+        text += f"{i + 1}. {q['desc']} {status}\n   💰 Награда: **{q['reward']}** монет\n\n"
+
+        if q["completed"] and q["progress"] > 0:
+            buttons.append([{"type": "callback", "text": f"🎁 Забрать #{i + 1}", "payload": f"quest_claim_{i}"}])
+
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_quest_claim(chat_id, user_id, quest_idx):
+    reward = claim_quest_reward(chat_id, user_id, quest_idx)
+    if not reward: return "❌ Квест не выполнен или награда уже забрана"
+    return f"🎁 Получено **{reward['reward']}** монет за квест «{reward['desc']}»!"
+
+
+def cmd_work_menu(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    rank_data = get_rank_data(user["rank"])
+
+    text = f"""💼 **Работа**
+🏅 Твой ранг: **{user['rank']}** (множитель x{rank_data['work_multiplier']})
+
+Выбери профессию:"""
+
+    buttons = []
+    for job_id, job in JOBS.items():
+        pay = int(job["base_pay"] * rank_data["work_multiplier"])
+        buttons.append([{"type": "callback", "text": f"{job['name']} — {pay}💰", "payload": f"work_do_{job_id}"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_work_do(chat_id, user_id, job_id):
+    if job_id not in JOBS: return "❌ Профессия не найдена"
+    job = JOBS[job_id]
+    user = get_user(chat_id, user_id)
+    rank_data = get_rank_data(user["rank"])
+
+    # Проверка кулдауна
+    if user.get("last_work_at"):
+        last_work = parse_datetime(user["last_work_at"])
+        cooldown_until = last_work + timedelta(hours=job["cooldown_hours"])
+        if datetime.now() < cooldown_until:
+            hours_left = int((cooldown_until - datetime.now()).total_seconds() / 3600) + 1
+            return f"⏳ Отдыхай! Сможешь работать через **{hours_left}ч**"
+
+    pay = int(job["base_pay"] * rank_data["work_multiplier"])
+    # Случайный бонус 0-50%
+    bonus = random.randint(0, int(pay * 0.5))
+    total = pay + bonus
+
+    add_balance(chat_id, user_id, total)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET work_count = work_count + 1, last_work_at = CURRENT_TIMESTAMP
+                WHERE chat_id=%s AND user_id=%s""", (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "work1", 1)
+
+    text = f"""💼 **{job['name']}**
+
+💰 Заработано: **{pay}** монет"""
+    if bonus > 0:
+        text += f"\n🎉 Бонус: **+{bonus}** монет!"
+    text += f"\n\n⏳ Следующая смена через **{job['cooldown_hours']}ч**"
+
+    return text
+
+
+def cmd_casino_menu(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    text = f"""🎰 **Казино**
+💰 Баланс: **{user['balance']}** монет
+
+🎮 Выбери игру:"""
+    buttons = [
+        [{"type": "callback", "text": "🎡 Рулетка (x2/x3/x5)", "payload": "casino_roulette"}],
+        [{"type": "callback", "text": "🎲 Кости (угадай число)", "payload": "casino_dice"}],
+        [{"type": "callback", "text": "🚀 Краш (x1-x10)", "payload": "casino_crash"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
+    ]
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_roulette(chat_id, user_id, bet):
+    user = get_user(chat_id, user_id)
+    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
+    if user["balance"] < bet: return "❌ Недостаточно монет"
+
+    spend(chat_id, user_id, bet)
+    multiplier = random.choice(CASINO["roulette_multipliers"])
+    winnings = bet * multiplier
+
+    if winnings > 0:
+        add_balance(chat_id, user_id, winnings)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET casino_plays = casino_plays + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "casino1", 1)
+
+    if multiplier == 0:
+        return f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!"
+    else:
+        return f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет"
+
+
+def cmd_dice(chat_id, user_id, bet, guess):
+    user = get_user(chat_id, user_id)
+    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
+    if user["balance"] < bet: return "❌ Недостаточно монет"
+    if guess < 1 or guess > 6: return "❌ Число должно быть от 1 до 6"
+
+    spend(chat_id, user_id, bet)
+    dice = random.randint(1, 6)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET casino_plays = casino_plays + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "casino1", 1)
+
+    if dice == guess:
+        winnings = bet * 5
+        add_balance(chat_id, user_id, winnings)
+        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x5)"
+    else:
+        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет"
+
+
+def cmd_crash(chat_id, user_id, bet, cashout):
+    user = get_user(chat_id, user_id)
+    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
+    if user["balance"] < bet: return "❌ Недостаточно монет"
+    if cashout < 1.1 or cashout > 10: return "❌ Вывод от 1.1x до 10x"
+
+    spend(chat_id, user_id, bet)
+
+    # Случайный краш между 1.0x и 15x
+    crash_point = 1 + random.random() * 14
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET casino_plays = casino_plays + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "casino1", 1)
+
+    if crash_point >= cashout:
+        winnings = int(bet * cashout)
+        add_balance(chat_id, user_id, winnings)
+        return f"🚀 **Краш**\n\n💥 Краш на: **{crash_point:.2f}x**\n✅ Ты успел вывести на **{cashout:.1f}x**\n💰 Выигрыш: **+{winnings}** монет"
+    else:
+        return f"🚀 **Краш**\n\n💥 Краш на: **{crash_point:.2f}x**\n❌ Ты хотел вывести на **{cashout:.1f}x**\n💸 Проигрыш: **-{bet}** монет"
+
+
+def cmd_pets(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    pets = get_user_pets(chat_id, user_id)
+
+    text = f"""🐾 **Питомцы**
+💰 Баланс: **{user['balance']}** монет
+
+"""
+    if pets:
+        text += "**Твои питомцы:**\n"
+        for pet in pets:
+            pet_data = PETS[pet["pet_type"]]
+            last_fed = parse_datetime(pet["last_fed"])
+            hours = int((datetime.now() - last_fed).total_seconds() / 3600) if last_fed else 0
+            income = pet_data["income_per_hour"] * min(hours, 24)
+            text += f"\n{pet_data['name']} **{pet['name'] or 'Без имени'}**\n"
+            text += f"   💰 Доход/час: **{pet_data['income_per_hour']}** | Накоплено: **{income}**\n"
+            text += f"   🍖 Покормить: **{pet_data['feed_cost']}** монет"
+    else:
+        text += "У тебя пока нет питомцев.\n"
+
+    text += "\n\n**Магазин питомцев:**"
+    for pet_id, pet in PETS.items():
+        owned = any(p["pet_type"] == pet_id for p in pets)
+        status = "✅" if owned else f"💎 {pet['price']}"
+        text += f"\n{pet['name']} — {status} (доход {pet['income_per_hour']}/час)"
+
+    buttons = []
+    for pet_id, pet in PETS.items():
+        owned = any(p["pet_type"] == pet_id for p in pets)
+        if not owned:
+            buttons.append([{"type": "callback", "text": f"🛒 Купить {pet['name']}", "payload": f"pet_buy_{pet_id}"}])
+        else:
+            buttons.append(
+                [{"type": "callback", "text": f"🍖 Покормить {pet['name']}", "payload": f"pet_feed_{pet_id}"}])
+    buttons.append([{"type": "callback", "text": "💰 Собрать доход", "payload": "pets_collect"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_pet_buy(chat_id, user_id, pet_type):
+    return "📝 Напиши: `/купить_питомца {pet_type} <имя>`\nПример: `/купить_питомца {pet_type} Барсик`".replace(
+        "{pet_type}", pet_type)
+
+
+def cmd_pet_feed(chat_id, user_id, pet_type):
+    success, msg = feed_pet(chat_id, user_id, pet_type)
+    if success:
+        update_quest_progress(chat_id, user_id, "feed1", 1)
+    return f"{'✅' if success else '❌'} {msg}"
+
+
+def cmd_pets_collect(chat_id, user_id):
+    income = collect_pet_income(chat_id, user_id)
+    if income == 0: return "💤 Пока что дохода нет. Покорми питомцев!"
+    return f"💰 Собрано: **+{income}** монет от питомцев!"
+
+
+def cmd_chests(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    text = f"""📦 **Сундуки**
+💰 Баланс: **{user['balance']}** монет
+
+Выбери сундук:"""
+    buttons = []
+    for chest_id, chest in CHESTS.items():
+        rewards_str = "/".join([str(r) for r in chest["rewards"]])
+        buttons.append([{"type": "callback", "text": f"{chest['name']} — {chest['price']}💰 ({rewards_str})",
+                         "payload": f"chest_open_{chest_id}"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_chest_open(chat_id, user_id, chest_id):
+    if chest_id not in CHESTS: return "❌ Сундук не найден"
+    chest = CHESTS[chest_id]
+    user = get_user(chat_id, user_id)
+
+    if user["balance"] < chest["price"]: return f"❌ Нужно {chest['price']} монет"
+    if not spend(chat_id, user_id, chest["price"]): return "❌ Ошибка списания"
+
+    reward = random.choices(chest["rewards"], weights=chest["weights"])[0]
+    add_balance(chat_id, user_id, reward)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET chests_opened = chests_opened + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "chest1", 1)
+
+    emoji = "🎉" if reward >= chest["rewards"][-1] else "✨" if reward >= chest["rewards"][1] else "💫"
+    return f"{chest['name']}\n\n{emoji} Выпало: **{reward}** монет!"
+
+
+def cmd_gift(chat_id, user_id, target_id, amount):
+    user = get_user(chat_id, user_id)
+    target = get_user(chat_id, target_id)
+
+    if not target: return "❌ Получатель не найден"
+    if str(target_id) == str(user_id): return "❌ Нельзя дарить себе"
+    try:
+        amount = int(amount)
+    except:
+        return "❌ Сумма должна быть числом"
+    if amount <= 0: return "❌ Сумма должна быть положительной"
+    if user["balance"] < amount: return "❌ Недостаточно монет"
+
+    spend(chat_id, user_id, amount)
+    add_balance(chat_id, target_id, amount)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET gifts_sent = gifts_sent + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+    update_quest_progress(chat_id, user_id, "gift1", 1)
+    return f"🎁 Ты подарил **{amount}** монет пользователю **{get_user_name(target)}**!"
+
+
+def cmd_top(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT user_id, username, balance FROM users 
+                WHERE chat_id=%s ORDER BY balance DESC LIMIT 10""", (str(chat_id),))
+            top_balance = cur.fetchall()
+
+            cur.execute("""SELECT user_id, username, invites_total FROM users 
+                WHERE chat_id=%s ORDER BY invites_total DESC LIMIT 10""", (str(chat_id),))
+            top_invites = cur.fetchall()
+
+            cur.execute("""SELECT user_id, username, streak FROM users 
+                WHERE chat_id=%s ORDER BY streak DESC LIMIT 10""", (str(chat_id),))
+            top_streak = cur.fetchall()
+
+            cur.execute("""SELECT user_id, username, work_count FROM users 
+                WHERE chat_id=%s ORDER BY work_count DESC LIMIT 10""", (str(chat_id),))
+            top_workers = cur.fetchall()
+
+    text = "🏆 **ТОП-10 ЧАТА**\n\n"
+
+    text += "💰 **Богачи:**\n"
+    for i, u in enumerate(top_balance, 1):
+        text += f"{i}. {get_user_name(u)} — **{u['balance']}** 💰\n"
+
+    text += "\n🤝 **Рекрутеры:**\n"
+    for i, u in enumerate(top_invites[:5], 1):
+        text += f"{i}. {get_user_name(u)} — **{u['invites_total']}** друзей\n"
+
+    text += "\n🔥 **Серия входов:**\n"
+    for i, u in enumerate(top_streak[:5], 1):
+        text += f"{i}. {get_user_name(u)} — **{u['streak'] or 0}** дней\n"
+
+    text += "\n💼 **Трудоголики:**\n"
+    for i, u in enumerate(top_workers[:5], 1):
+        text += f"{i}. {get_user_name(u)} — **{u['work_count'] or 0}** смен\n"
+
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+
+
+def cmd_achievements(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    unlocked = set((user["achievements"] or "").split(",")) - {""}
+
+    text = f"🏆 **Достижения** ({len(unlocked)}/{len(ACHIEVEMENTS)})\n\n"
+    for key, ach in ACHIEVEMENTS.items():
+        status = "✅" if key in unlocked else "⬜"
+        text += f"{status} {ach['icon']} **{ach['name']}** — {ach['desc']} ({ach['reward']}💰)\n"
+
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
 def cmd_help(chat_id, user_id):
@@ -215,228 +527,146 @@ def cmd_help(chat_id, user_id):
 
     text = f"""📖 **Помощь**
 
-👤 **Основные команды:**
+💰 **Заработок монет:**
+• 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ECONOMY['daily_message_limit']}/день)
+• 🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет
+• 💼 Работа: от 30 до 250 монет
+• 📜 Квесты: 50-300 монет
+• 🎰 Казино: рискни и выиграй!
+• 📦 Сундуки: случайные награды
+• 🐾 Питомцы: пассивный доход
+• 🔥 Серия входов: бонусы до 10000 монет
+
+🎮 **Команды:**
 • `/старт` — Главное меню
 • `/профиль` — Твой профиль
-• `/магазин` — Магазин декора
-• `/помощь` — Это меню
-
-💰 **Как заработать:**
-• 💬 За сообщение: **+1 монета** и **+1 репутация** (лимит 20/день)
-• 🤝 За приглашение друга: **+100 монет** и **+5 репутации**
-• 🎁 Ежедневный бонус по рангу: **+{rank_data['daily_coins']} монет**"""
+• `/квесты` — Ежедневные задания
+• `/топ` — Рейтинг игроков
+• `/достижения` — Твои ачивки
+• `/подарок <ID> <сумма>` — Подарить монеты
+• `/кто <ник>` — Найти игрока"""
 
     if has_perm(chat_id, user_id, "mute_1h"):
         text += """
 
 ━━━━━━━━━━━━━━━━━━
-👮 **Команды модераторов:**
-• **Ответь на сообщение нарушителя** и напиши `/мут` — замутить на 1 час
-• `/мут <user_id> <часы>` — Замутить вручную (1/6/24 часа)
-• `/размут <user_id>` — Снять мут"""
+👮 **Модераторы:**
+• Ответь на сообщение + `/мут` — мут на 1 час
+• `/мут <ID> <часы>` — ручной мут
+• `/размут <ID>` — снять мут"""
 
     from database import is_bot_owner
     if is_bot_owner(user_id, chat_id):
         text += """
 
 ━━━━━━━━━━━━━━━━━━
-👑 **Команды владельца:**
-• `/выдать <user_id> монеты <сумма>` — Выдать монеты
-• `/выдать <user_id> репутация <сумма>` — Выдать репутацию
-• `/забрать <user_id> монеты <сумма>` — Забрать монеты
-• `/забрать <user_id> репутация <сумма>` — Забрать репутацию
-• `/назначить <user_id> <роль>` — Назначить роль
-• `/статистика` — Статистика чата
-• `/кто <ник>` — Найти пользователя"""
+👑 **Владелец:**
+• `/выдать <ID> <сумма>` — выдать монеты
+• `/забрать <ID> <сумма>` — забрать монеты
+• `/назначить <ID> <роль>` — назначить роль
+• `/статистика` — Статистика чата"""
 
-    text += "\n\n💡 Используй `/кто <ник>` чтобы узнать ID пользователя"
-
-    buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
-    return {"text": text, "buttons": buttons}
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
-def cmd_mute(chat_id, user_id, target_id, hours_str):
-    if not has_perm(chat_id, user_id, "mute_1h"):
-        return "❌ У тебя нет прав использовать эту команду!"
-
-    try:
-        hours = int(hours_str.replace('h', '').replace('ч', ''))
-    except:
-        return "❌ Формат: `/мут <user_id> <часы>`\nПример: `/мут 12345 1`"
-
-    if hours > 1 and not has_perm(chat_id, user_id, "mute_6h"):
-        return "❌ Ты можешь мутить максимум на **1 час**!"
-    if hours > 6 and not has_perm(chat_id, user_id, "mute_24h"):
-        return "❌ Ты можешь мутить максимум на **6 часов**!"
-    if hours > 24:
-        return "❌ Максимальный мут — **24 часа**!"
-
-    target_user = get_user(chat_id, target_id)
-    if not target_user:
-        return "❌ Пользователь не найден в этом чате."
-
-    until = set_mute(chat_id, target_id, hours)
-    target_name = get_user_name(target_user)
-    return f"🚫 **{target_name}** получил мут до **{until.strftime('%H:%M %d.%m')}** ({hours} ч.)"
-
-
-# ⬇️ НОВАЯ ФУНКЦИЯ: Reply-мут
 def cmd_reply_mute(chat_id, moderator_id, reply_message_id):
-    """Мутит автора reply-сообщения на 1 час."""
     if not has_perm(chat_id, moderator_id, "mute_1h"):
-        return "❌ У тебя нет прав использовать эту команду!"
-
-    # Находим автора reply-сообщения
+        return "❌ Нет прав!"
     target_id = get_message_author(chat_id, reply_message_id)
-    if not target_id:
-        return "❌ Не удалось найти автора этого сообщения. Возможно, оно слишком старое (старше 7 дней)."
-
-    # Не даём мутить самого себя
-    if str(target_id) == str(moderator_id):
-        return "❌ Нельзя мутить самого себя!"
-
+    if not target_id: return "❌ Не удалось найти автора сообщения"
+    if str(target_id) == str(moderator_id): return "❌ Нельзя мутить себя!"
     target_user = get_user(chat_id, target_id)
-    if not target_user:
-        return "❌ Пользователь не найден в этом чате."
-
-    # Мутим на 1 час
+    if not target_user: return "❌ Пользователь не найден"
     until = set_mute(chat_id, target_id, 1)
-    target_name = get_user_name(target_user)
     moderator = get_user(chat_id, moderator_id)
-    moderator_name = get_user_name(moderator) if moderator else "Модератор"
-
     return {
-        "text": f"🚫 **{target_name}** получил мут на **1 час** (до {until.strftime('%H:%M')}).\n👮 Модератор: **{moderator_name}**",
+        "text": f"🚫 **{get_user_name(target_user)}** получил мут на **1 час** (до {until.strftime('%H:%M')}).\n👮 Модератор: **{get_user_name(moderator)}**",
         "target_id": target_id,
-        "target_name": target_name
+        "target_name": get_user_name(target_user)
     }
 
 
-def cmd_unmute(chat_id, user_id, target_id):
-    if not has_perm(chat_id, user_id, "mute_1h"):
-        return "❌ У тебя нет прав снимать муты!"
+def cmd_mute(chat_id, user_id, target_id, hours_str):
+    if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
+    try:
+        hours = int(hours_str.replace('h', '').replace('ч', ''))
+    except:
+        return "❌ Формат: `/мут <ID> <часы>`"
+    if hours > 1 and not has_perm(chat_id, user_id, "mute_6h"): return "❌ Максимум 1 час"
+    if hours > 6 and not has_perm(chat_id, user_id, "mute_24h"): return "❌ Максимум 6 часов"
+    if hours > 24: return "❌ Максимум 24 часа"
+    target_user = get_user(chat_id, target_id)
+    if not target_user: return "❌ Пользователь не найден"
+    until = set_mute(chat_id, target_id, hours)
+    return f"🚫 **{get_user_name(target_user)}** в муте до **{until.strftime('%H:%M %d.%m')}** ({hours}ч)"
 
+
+def cmd_unmute(chat_id, user_id, target_id):
+    if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
     remove_mute(chat_id, target_id)
     target_user = get_user(chat_id, target_id)
-    if target_user:
-        target_name = get_user_name(target_user)
-        return f"✅ Мут с пользователя **{target_name}** снят."
-    return "❌ Пользователь не найден"
-
-
-def normalize_search(text):
-    if not text:
-        return ""
-    text = text.lower()
-    text = text.replace('ё', 'е').replace('й', 'и')
-    return text
+    return f"✅ Мут с **{get_user_name(target_user)}** снят" if target_user else "❌ Не найден"
 
 
 def cmd_who_is(chat_id, query):
     query = query.strip()
-
     if query.isdigit():
         user = get_user(chat_id, query)
         if user:
             rank_data = get_rank_data(user['rank'])
-            user_name = get_user_name(user)
-            return f"""🔍 **Пользователь найден по ID!**
+            return f"""🔍 **Найден по ID!**
+👤 {get_user_name(user)}
+🆔 `{user['user_id']}`
+{rank_data['icon']} {user['rank']}
+💰 {user['balance']} монет
+🤝 {user['invites_total']} приглашений"""
+        return f"❌ ID {query} не найден"
 
-👤 **Имя:** {user_name}
-🆔 **ID:** `{user['user_id']}`
-{rank_data['icon']} **Ранг:** {user['rank']}
-💰 **Монеты:** {user['balance']}
-⭐ **Репутация:** {user['reputation']}
-🤝 **Приглашений:** {user['invites_total']}"""
-        else:
-            return f"❌ Пользователь с ID **{query}** не найден в этом чате"
-
-    query_normalized = normalize_search(query)
-
+    query_normalized = query.lower().replace('ё', 'е').replace('й', 'и')
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                SELECT user_id, username, rank, balance, reputation, invites_total
-                FROM users WHERE chat_id=%s
-            """, (str(chat_id),))
+            cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
             all_users = cur.fetchall()
 
-    total_users = len(all_users)
-
-    matches = []
-    for user in all_users:
-        username = user.get('username') or ''
-        username_normalized = normalize_search(username)
-
-        if query_normalized in username_normalized:
-            matches.append(user)
+    matches = [u for u in all_users if
+               query_normalized in (u.get('username') or '').lower().replace('ё', 'е').replace('й', 'и')]
 
     if not matches:
-        return f"""❌ Пользователь с ником **{query}** не найден
-
-📊 Всего пользователей в базе: **{total_users}**
-
-💡 **Подсказки:**
-• Попробуй написать часть ника
-• Используй ID пользователя: `/кто 68361211`
-• Если пользователь новый, он появится в базе после первого сообщения"""
+        return f"❌ **{query}** не найден\n\n📊 Всего в базе: **{len(all_users)}**"
 
     if len(matches) == 1:
-        user = matches[0]
-        rank_data = get_rank_data(user['rank'])
-        user_name = get_user_name(user)
-        return f"""🔍 **Пользователь найден!**
+        u = matches[0]
+        rank_data = get_rank_data(u['rank'])
+        return f"""🔍 **Найден!**
+👤 {get_user_name(u)}
+🆔 `{u['user_id']}`
+{rank_data['icon']} {u['rank']}
+💰 {u['balance']} монет
+🤝 {u['invites_total']} приглашений"""
 
-👤 **Имя:** {user_name}
-🆔 **ID:** `{user['user_id']}`
-{rank_data['icon']} **Ранг:** {user['rank']}
-💰 **Монеты:** {user['balance']}
-⭐ **Репутация:** {user['reputation']}
-🤝 **Приглашений:** {user['invites_total']}"""
-    else:
-        text = f"🔍 **Найдено {len(matches)} пользователей по запросу '{query}':**\n\n"
-        for i, user in enumerate(matches[:10], 1):
-            rank_data = get_rank_data(user['rank'])
-            user_name = get_user_name(user)
-            text += f"{i}. **{user_name}** (ID: `{user['user_id']}`) — {rank_data['icon']} {user['rank']}\n"
-        if len(matches) > 10:
-            text += f"\n... и ещё {len(matches) - 10}"
-        return text
+    text = f"🔍 **Найдено {len(matches)}:**\n\n"
+    for i, u in enumerate(matches[:10], 1):
+        text += f"{i}. **{get_user_name(u)}** (ID: `{u['user_id']}`)\n"
+    return text
 
 
 def cmd_statistics(chat_id, requester_id):
     requester = get_user(chat_id, requester_id)
-    requester_name = get_user_name(requester) if requester else "Неизвестный"
-
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT COUNT(*) AS count FROM users WHERE chat_id=%s", (str(chat_id),))
             total_users = cur.fetchone()['count']
-
-            cur.execute("""
-                SELECT rank, COUNT(*) AS count FROM users 
-                WHERE chat_id=%s GROUP BY rank ORDER BY count DESC
-            """, (str(chat_id),))
+            cur.execute("SELECT rank, COUNT(*) AS count FROM users WHERE chat_id=%s GROUP BY rank ORDER BY count DESC",
+                        (str(chat_id),))
             ranks_stats = cur.fetchall()
-
-            cur.execute("""
-                SELECT user_id, username, invites_total FROM users 
-                WHERE chat_id=%s AND invites_total > 0
-                ORDER BY invites_total DESC LIMIT 5
-            """, (str(chat_id),))
-            top_inviters = cur.fetchall()
-
-            cur.execute("""
-                SELECT user_id, username, balance FROM users 
-                WHERE chat_id=%s AND balance > 0
-                ORDER BY balance DESC LIMIT 5
-            """, (str(chat_id),))
-            top_balances = cur.fetchall()
+            cur.execute("SELECT SUM(balance) AS total FROM users WHERE chat_id=%s", (str(chat_id),))
+            total_coins = cur.fetchone()['total'] or 0
 
     text = f"""📊 **Статистика чата**
-📝 Запрос от: **{requester_name}**
+📝 Запрос от: **{get_user_name(requester)}**
 
-👥 Всего пользователей: **{total_users}**
+👥 Пользователей: **{total_users}**
+💰 Всего монет в экономике: **{total_coins}**
 
 🏆 **Распределение по ролям:**
 """
@@ -444,35 +674,17 @@ def cmd_statistics(chat_id, requester_id):
         rank_data = get_rank_data(row['rank'])
         text += f"{rank_data['icon']} {row['rank']}: **{row['count']}**\n"
 
-    if top_inviters:
-        text += "\n🤝 **Топ-5 по приглашениям:**\n"
-        for i, user in enumerate(top_inviters, 1):
-            name = get_user_name(user)
-            text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['invites_total']}** приглашений\n"
-
-    if top_balances:
-        text += "\n💰 **Топ-5 по монетам:**\n"
-        for i, user in enumerate(top_balances, 1):
-            name = get_user_name(user)
-            text += f"{i}. {name} (ID: `{user['user_id']}`) — **{user['balance']}** монет\n"
-
-    buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
-    return {"text": text, "buttons": buttons}
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
 def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):
-    """Обработка обычного сообщения. Система матов удалена."""
     ensure_user(chat_id, user_id, username)
-    if username:
-        update_username(chat_id, user_id, username)
+    if username: update_username(chat_id, user_id, username)
 
     user = get_user(chat_id, user_id)
-    if not user:
-        return None
+    if not user: return None
 
-    user_name = get_user_name(user)
-
-    # Проверка мута (если пользователь в муте — удаляем сообщение и игнорируем)
+    # Проверка мута
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
@@ -480,19 +692,29 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
                 api_delete_func(chat_id, message_id)
             if api_send_func:
                 api_send_func(chat_id,
-                              f"🚫 **{user_name}**, вы находитесь в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Ваше сообщение было удалено.")
+                              f"🚫 **{get_user_name(user)}**, ты в муте до **{mute_time.strftime('%H:%M %d.%m')}**.")
             return None
 
-    # Начисление репутации за сообщение
-    result = record_message_and_rep(chat_id, user_id)
+    # Начисление монет за сообщение
+    coins_earned = record_message(chat_id, user_id)
 
-    # Автоматическое повышение ранга
+    # Обновление квестов
+    if coins_earned > 0:
+        update_quest_progress(chat_id, user_id, "msg10", 1)
+        update_quest_progress(chat_id, user_id, "msg50", 1)
+
+    # Проверка достижений
+    new_achs = check_achievements(chat_id, user_id)
+    if new_achs and api_send_func:
+        for key, ach in new_achs:
+            api_send_func(chat_id,
+                          f"🏆 **Достижение!**\n\n{ach['icon']} **{ach['name']}**\n_{ach['desc']}_\n\n💰 Награда: **+{ach['reward']}** монет")
+
+    # Авто-повышение ранга
     new_rank = check_and_promote_rank(chat_id, user_id)
     if new_rank and api_send_func:
-        api_send_func(chat_id, f"""🎉 **Поздравляем, {user_name}!**
-
-Ты повышен до ранга {new_rank['icon']} **{new_rank['name']}**!
-🎁 Ежедневный бонус: **+{new_rank['daily_coins']}** монет""")
+        api_send_func(chat_id,
+                      f"🎉 **{get_user_name(user)}**, ты повышен до {new_rank['icon']} **{new_rank['name']}**!\n🎁 Бонус: **+{new_rank['daily_coins']}** монет/день")
 
     return None
 
@@ -500,70 +722,73 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
 def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=None, api_send_func=None):
     ensure_user(chat_id, str(new_id), new_username)
     ensure_user(chat_id, str(inviter_id), inviter_username)
-    if new_username:
-        update_username(chat_id, str(new_id), new_username)
-    if inviter_username:
-        update_username(chat_id, str(inviter_id), inviter_username)
+    if new_username: update_username(chat_id, str(new_id), new_username)
+    if inviter_username: update_username(chat_id, str(inviter_id), inviter_username)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""
-                SELECT id FROM invites 
-                WHERE chat_id=%s AND inviter_id=%s AND invitee_id=%s
-            """, (str(chat_id), str(inviter_id), str(new_id)))
-            if cur.fetchone():
-                return None
-
-            cur.execute("""
-                INSERT INTO invites (chat_id, inviter_id, invitee_id) 
-                VALUES (%s, %s, %s)
-            """, (str(chat_id), str(inviter_id), str(new_id)))
-
-            cur.execute("""
-                UPDATE users SET invites_total = invites_total + 1 
-                WHERE chat_id=%s AND user_id=%s
-            """, (str(chat_id), str(inviter_id)))
+            cur.execute("SELECT id FROM invites WHERE chat_id=%s AND inviter_id=%s AND invitee_id=%s",
+                        (str(chat_id), str(inviter_id), str(new_id)))
+            if cur.fetchone(): return None
+            cur.execute("INSERT INTO invites (chat_id, inviter_id, invitee_id) VALUES (%s, %s, %s)",
+                        (str(chat_id), str(inviter_id), str(new_id)))
+            cur.execute("UPDATE users SET invites_total = invites_total + 1 WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(inviter_id)))
 
     add_balance(chat_id, str(inviter_id), ECONOMY["invite_coins"])
-    add_reputation(chat_id, str(inviter_id), ECONOMY["invite_rep"])
 
     inviter = get_user(chat_id, str(inviter_id))
     inviter_name = get_user_name(inviter)
 
+    update_quest_progress(chat_id, str(inviter_id), "invite1", 1)
+
+    new_achs = check_achievements(chat_id, str(inviter_id))
+    if new_achs and api_send_func:
+        for key, ach in new_achs:
+            api_send_func(chat_id,
+                          f"🏆 **Достижение!**\n\n{ach['icon']} **{ach['name']}**\n💰 **+{ach['reward']}** монет")
+
     new_rank = check_and_promote_rank(chat_id, str(inviter_id))
 
-    response_text = f"""🎉 **Добро пожаловать, новый участник!**
+    response_text = f"""🎉 **Добро пожаловать!**
 
-🤝 **{inviter_name}** получил награду:
-💰 **+{ECONOMY['invite_coins']} монет**
-⭐ **+{ECONOMY['invite_rep']} репутации**"""
+🤝 **{inviter_name}** получил **+{ECONOMY['invite_coins']}** монет за приглашение!"""
 
     if new_rank and api_send_func:
-        api_send_func(chat_id, f"""🎉 **Поздравляем, {inviter_name}!**
-
-Благодаря приглашениям ты повышен до ранга {new_rank['icon']} **{new_rank['name']}**!
-
-🎁 Ежедневный бонус: **+{new_rank['daily_coins']}** монет""")
+        api_send_func(chat_id, f"🎉 **{inviter_name}** повышен до {new_rank['icon']} **{new_rank['name']}**!")
 
     return response_text
 
 
 def handle_callback(chat_id, user_id, callback_data):
-    if callback_data == "shop":
-        return cmd_shop(chat_id, user_id)
-    if callback_data == "profile":
-        return cmd_profile(chat_id, user_id)
-    if callback_data == "help":
-        return cmd_help(chat_id, user_id)
+    if callback_data == "shop": return cmd_shop(chat_id, user_id)
+    if callback_data == "profile": return cmd_profile(chat_id, user_id)
+    if callback_data == "help": return cmd_help(chat_id, user_id)
+    if callback_data == "quests": return cmd_quests(chat_id, user_id)
+    if callback_data == "work_menu": return cmd_work_menu(chat_id, user_id)
+    if callback_data == "casino_menu": return cmd_casino_menu(chat_id, user_id)
+    if callback_data == "pets": return cmd_pets(chat_id, user_id)
+    if callback_data == "pets_collect": return cmd_pets_collect(chat_id, user_id)
+    if callback_data == "chests": return cmd_chests(chat_id, user_id)
     if callback_data == "back_to_start":
         user = get_user(chat_id, user_id)
         return cmd_start(chat_id, user_id, user.get("username"))
 
-    if callback_data.startswith("decor_info_"):
-        item_id = callback_data.replace("decor_info_", "")
-        return cmd_decor_info(chat_id, user_id, item_id)
-    if callback_data.startswith("buy_decor_"):
-        item_id = callback_data.replace("buy_decor_", "")
-        return cmd_buy_decor(chat_id, user_id, item_id)
+    if callback_data.startswith("decor_info_"): return cmd_decor_info(chat_id, user_id,
+                                                                      callback_data.replace("decor_info_", ""))
+    if callback_data.startswith("buy_decor_"): return cmd_buy_decor(chat_id, user_id,
+                                                                    callback_data.replace("buy_decor_", ""))
+    if callback_data.startswith("quest_claim_"):
+        idx = int(callback_data.replace("quest_claim_", ""))
+        return cmd_quest_claim(chat_id, user_id, idx)
+    if callback_data.startswith("work_do_"): return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
+    if callback_data == "casino_roulette": return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
+    if callback_data == "casino_dice": return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x5!"
+    if callback_data == "casino_crash": return "🚀 Напиши: `/краш <ставка> <множитель 1.1-10>`\nУспей вывести до краша!"
+    if callback_data.startswith("pet_buy_"): return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
+    if callback_data.startswith("pet_feed_"): return cmd_pet_feed(chat_id, user_id,
+                                                                  callback_data.replace("pet_feed_", ""))
+    if callback_data.startswith("chest_open_"): return cmd_chest_open(chat_id, user_id,
+                                                                      callback_data.replace("chest_open_", ""))
 
     return "❓ Неизвестная команда"
