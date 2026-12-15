@@ -24,62 +24,45 @@ def normalize_text(text):
 
 def check_profanity(text):
     """
-    Проверяет текст на мат.
-    Возвращает: (has_profanity, severity, count)
-    count — количество найденных матных слов в сообщении.
+    Проверяет текст на сильные ругательства.
+    Возвращает: (has_profanity, count)
+    count — количество найденных запрещённых слов в сообщении.
+
+    Разрешены: сука, жопа, тварь, говно, дебил и т.п. (считаются допустимыми).
+    Запрещены ТОЛЬКО: блять, хуй, пизда, ебать и их производные.
     """
     if not text or len(text.strip()) < 3:
-        return False, None, 0
+        return False, 0
 
     normalized = normalize_text(text)
 
-    # Используем более специфичные слова, чтобы избежать ложных срабатываний (хулиган, небывалый и т.д.)
-    heavy_words = [
-        "блять", "блядь", "пиздец", "пизда", "ебать", "ебал", "ебан",
-        "хуй", "хуя", "хуе", "сука", "мудак", "долбоеб", "долбоёб"
+    # ⬇️ ТОЛЬКО сильные ругательства и их производные
+    forbidden_words = [
+        # От "блять"
+        "блять", "блядь", "бля", "блят",
+        # От "хуй"
+        "хуй", "хуя", "хуе", "хуи", "хуйня", "хуёв",
+        # От "пизда"
+        "пизда", "пиздец", "пизд", "пиздёж", "пиздеж",
+        # От "ебать"
+        "ебать", "ебал", "ебана", "ебан", "ебат", "ебёт", "ебет",
+        "еблан", "ебуч", "ебанут",
+        # От "ёб"
+        "ёб", "еб", "ёба", "еба",
     ]
 
-    medium_words = [
-        "бля", "пизд", "ебат", "ебал", "хуи", "хуя", "хуе",
-        "дебил", "говно", "жопа"
-    ]
+    # Считаем количество вхождений
+    count = sum(normalized.count(w) for w in forbidden_words)
 
-    light_words = [
-        "блин", "черт"
-    ]
+    if count > 0:
+        return True, count
 
-    # Считаем количество вхождений, начиная с самых тяжелых
-    heavy_count = sum(normalized.count(w) for w in heavy_words)
-    if heavy_count > 0:
-        return True, "heavy", heavy_count
-
-    medium_count = sum(normalized.count(w) for w in medium_words)
-    if medium_count > 0:
-        return True, "medium", medium_count
-
-    light_count = sum(normalized.count(w) for w in light_words)
-    if light_count > 0:
-        return True, "light", light_count
-
-    return False, None, 0
+    return False, 0
 
 
-def get_penalty(severity):
-    """Возвращает базовый штраф за один мат."""
-    if severity == "heavy":
-        return {
-            "rep_penalty": MUTE_SETTINGS["profanity_heavy_penalty"],
-            "message": "❌ Серьёзное нарушение! Мат в чате запрещён."
-        }
-    elif severity == "medium":
-        light = MUTE_SETTINGS["profanity_light_penalty"]
-        heavy = MUTE_SETTINGS["profanity_heavy_penalty"]
-        return {
-            "rep_penalty": (light + heavy) // 2,  # -10
-            "message": "🚫 Среднее нарушение. Следи за языком!"
-        }
-    else:
-        return {
-            "rep_penalty": MUTE_SETTINGS["profanity_light_penalty"],
-            "message": "⚠️ Лёгкое нарушение. Избегай грубых выражений!"
-        }
+def get_penalty():
+    """Возвращает штраф за одно запрещённое слово."""
+    return {
+        "rep_penalty": MUTE_SETTINGS["profanity_heavy_penalty"],
+        "message": "❌ Нарушение правил! Это слово запрещено в чате."
+    }

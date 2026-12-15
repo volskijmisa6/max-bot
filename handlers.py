@@ -37,6 +37,7 @@ def get_user_name(user):
 
 
 def get_rank_data(rank_name):
+    """Возвращает данные ранга по имени."""
     for r in RANKS:
         if r["name"] == rank_name:
             return r
@@ -44,6 +45,7 @@ def get_rank_data(rank_name):
 
 
 def check_and_promote_rank(chat_id, user_id):
+    """Автоматически повышает ранг, если выполнены условия."""
     user = get_user(chat_id, user_id)
     if not user:
         return None
@@ -299,6 +301,7 @@ def cmd_unmute(chat_id, user_id, target_id):
 
 
 def normalize_search(text):
+    """Нормализует текст для поиска: ё→е, нижний регистр."""
     if not text:
         return ""
     text = text.lower()
@@ -307,6 +310,7 @@ def normalize_search(text):
 
 
 def cmd_who_is(chat_id, query):
+    """Поиск пользователя по нику или ID."""
     query = query.strip()
 
     if query.isdigit():
@@ -379,6 +383,7 @@ def cmd_who_is(chat_id, query):
 
 
 def cmd_statistics(chat_id, requester_id):
+    """Статистика чата с информацией о запросившем."""
     requester = get_user(chat_id, requester_id)
     requester_name = get_user_name(requester) if requester else "Неизвестный"
 
@@ -434,7 +439,8 @@ def cmd_statistics(chat_id, requester_id):
     return {"text": text, "buttons": buttons}
 
 
-def on_message(chat_id, user_id, text, username=None, api_send_func=None):
+def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):
+    """Обработка обычного сообщения с железобетонной проверкой мута."""
     ensure_user(chat_id, user_id, username)
     if username:
         update_username(chat_id, user_id, username)
@@ -445,31 +451,30 @@ def on_message(chat_id, user_id, text, username=None, api_send_func=None):
 
     user_name = get_user_name(user)
 
-    # ⬇️ 1. ЖЕЛЕЗОБЕТОННАЯ ПРОВЕРКА МУТА (Самая первая!)
+    # ⬇️ 1. ЖЕЛЕЗОБЕТОННАЯ ПРОВЕРКА МУТА + УДАЛЕНИЕ СООБЩЕНИЯ
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
-            # Пользователь в муте. Мы отвечаем ему и прерываем обработку.
-            # XP и репутация НЕ начисляются.
+            # МГНОВЕННО УДАЛЯЕМ СООБЩЕНИЕ НАРУШИТЕЛЯ
+            if api_delete_func and message_id:
+                api_delete_func(chat_id, message_id)
+
             if api_send_func:
                 api_send_func(chat_id,
-                              f"🚫 **{user_name}**, вы находитесь в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Ваши сообщения игнорируются.")
+                              f"🚫 **{user_name}**, вы находитесь в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Ваше сообщение было удалено.")
+
             return None
 
-    # ⬇️ 2. ПРОВЕРКА НА МАТ С ПОДСЧЕТОМ КОЛИЧЕСТВА
-    has_profanity, severity, count = check_profanity(text)
+    # ⬇️ 2. ПРОВЕРКА НА МАТ (только сильные ругательства)
+    has_profanity, count = check_profanity(text)
     if has_profanity:
-        # Штраф умножается на количество матных слов в сообщении!
-        base_penalty = get_penalty(severity)["rep_penalty"]
+        base_penalty = get_penalty()["rep_penalty"]
         total_penalty = base_penalty * count
 
         add_reputation(chat_id, user_id, total_penalty)
-
-        # Обновляем данные пользователя после штрафа
         user = get_user(chat_id, user_id)
         user_name = get_user_name(user)
 
-        # ⬇️ 3. ПРОВЕРКА НА АВТО-МУТ ПОСЛЕ ШТРАФА
         is_muted = check_auto_mute(chat_id, user_id)
 
         if is_muted:
@@ -480,39 +485,35 @@ def on_message(chat_id, user_id, text, username=None, api_send_func=None):
         else:
             warning = f"""⚠️ **{user_name}, нарушение правил!**
 
-Обнаружено матных слов: **{count}**
+Запрещённых слов: **{count}**
 Штраф: **{total_penalty}** репутации
 Текущая репутация: **{user['reputation']}**"""
 
             if 20 <= user['reputation'] < 30:
-                warning += f"\n\n⚠️ **Внимание!** Твоя репутация критически низка! Ещё одно нарушение — и ты получишь мут!"
+                warning += f"\n\n⚠️ **Внимание!** Твоя репутация критически низка! Ещё одно нарушения — и ты получишь мут!"
 
         if api_send_func:
             api_send_func(chat_id, warning)
-
-        # Прерываем обработку: за мат XP не дается!
         return None
 
-    # ⬇️ 4. НАЧИСЛЕНИЕ XP/REP ЗА СООБЩЕНИЕ (только если не мат и не мут)
+    # ⬇️ 3. НАЧИСЛЕНИЕ XP/REP (только если не мат и не мут)
     result = record_message_and_rep(chat_id, user_id)
 
     if result == "unmuted" and api_send_func:
-        api_send_func(chat_id,
-                      f"✅ **{user_name}**, твой мут автоматически снят! Репутация восстановлена до безопасного уровня. 🎉")
+        api_send_func(chat_id, f"✅ **{user_name}**, твой мут автоматически снят! Репутация восстановлена. 🎉")
 
     new_rank = check_and_promote_rank(chat_id, user_id)
     if new_rank and api_send_func:
         api_send_func(chat_id, f"""🎉 **Поздравляем, {user_name}!**
 
 Ты повышен до ранга {new_rank['icon']} **{new_rank['name']}**!
-
-🎁 Ежедневный бонус: **+{new_rank['daily_coins']} монет**
-🛍 В магазине открылись новые предметы!""")
+🎁 Ежедневный бонус: **+{new_rank['daily_coins']} монет**""")
 
     return None
 
 
 def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=None, api_send_func=None):
+    """Обработка приглашения нового участника."""
     ensure_user(chat_id, str(new_id), new_username)
     ensure_user(chat_id, str(inviter_id), inviter_username)
     if new_username:
@@ -564,6 +565,7 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
 
 
 def handle_callback(chat_id, user_id, callback_data):
+    """Обработка нажатий на кнопки."""
     if callback_data == "shop":
         return cmd_shop(chat_id, user_id)
     if callback_data == "profile":

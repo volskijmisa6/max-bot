@@ -9,8 +9,8 @@ from flask import Flask, request, jsonify
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute,
                       cmd_unmute, cmd_who_is, cmd_statistics, on_message,
                       on_invite, handle_callback)
-from database import init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner, add_balance, spend, add_reputation, \
-    set_rank
+from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
+                      add_balance, spend, add_reputation, set_rank)
 from config import RANKS, ECONOMY
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
@@ -38,6 +38,7 @@ logger.info("[INIT] БД готова!")
 
 
 def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
+    """Отправка/обновление сообщения."""
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
@@ -71,6 +72,29 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
         logger.info(f"[API] Статус: {response.status_code}")
     except Exception as e:
         logger.error(f"[API] Ошибка: {e}")
+
+
+def api_delete(chat_id, message_id):
+    """Мгновенно удаляет сообщение из чата."""
+    api_url = f"https://platform-api2.max.ru/messages/{message_id}"
+    headers = {
+        "Authorization": MAX_API_TOKEN,
+        "Content-Type": "application/json"
+    }
+    params = {"chat_id": str(chat_id)}
+
+    try:
+        response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
+        if response.status_code == 200:
+            logger.info(f"[API DELETE] Сообщение {message_id} успешно удалено")
+            return True
+        else:
+            logger.warning(
+                f"[API DELETE] Не удалось удалить {message_id}. Статус: {response.status_code}. Проверь права бота в чате!")
+            return False
+    except Exception as e:
+        logger.error(f"[API DELETE] Ошибка: {e}")
+        return False
 
 
 @app.route("/webhook", methods=["POST"])
@@ -113,6 +137,9 @@ def webhook():
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
         username = sender.get("name") or sender.get("username") or "Пользователь"
+
+        # ⬇️ КРИТИЧЕСКИ ВАЖНО: Получаем ID сообщения для удаления
+        message_id = body.get("mid")
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
@@ -236,8 +263,9 @@ def webhook():
             reply = cmd_who_is(chat_id, query)
 
         else:
-            # ⬇️ ПЕРЕДАЁМ username в on_message для обновления в базе
-            on_message(chat_id, user_id, text, username=username, api_send_func=api_send)
+            # ⬇️ ПЕРЕДАЁМ message_id и api_delete в on_message
+            on_message(chat_id, user_id, text, username=username, message_id=message_id,
+                       api_send_func=api_send, api_delete_func=api_delete)
             return jsonify({"ok": True})
 
         if reply:
@@ -251,10 +279,8 @@ def webhook():
         inviter_id = data.get("inviter_id")
         new_user = data.get("user", {})
         new_id = new_user.get("user_id")
-        # ⬇️ Пытаемся получить имя нового пользователя из события
         new_username = new_user.get("name") or new_user.get("username")
 
-        # Получаем имя пригласившего из базы
         inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
         inviter_username = inviter.get("username") if inviter else None
 
