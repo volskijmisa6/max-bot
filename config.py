@@ -1,10 +1,10 @@
 # Настройки экономики
 ECONOMY = {
-    "message_xp": 0,          # XP убрали, осталась только репутация
-    "message_rep": 1,         # +1 репутация за сообщение
-    "message_rep_limit": 20,  # Лимит репутации за сообщения в день
-    "invite_coins": 100,      # +100 монет за приглашение
-    "invite_rep": 5,          # +5 репутации за приглашение
+    "message_coins": 1,
+    "message_rep": 1,
+    "message_rep_limit": 20,
+    "invite_coins": 100,
+    "invite_rep": 5,
 }
 
 # 15 Ролей с привилегиями
@@ -39,21 +39,10 @@ DECOR_SHOP = {
     "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
 }
 
-# Настройки мутов и репутации
-MUTE_SETTINGS = {
-    "auto_mute_threshold": 20,      # Репутация ниже этой = авто-мут
-    "auto_mute_duration_hours": 1,  # Длительность авто-мута (1 час)
-    "unmute_rep_threshold": 25,     # Репутация для автоснятия мута
-    "rep_recovery_amount": 1,       # Сколько репутации восстанавливается
-    "rep_recovery_interval_mins": 30, # Интервал восстановления (30 минут)
-    "profanity_light_penalty": -5,
-    "profanity_heavy_penalty": -15,
-}
-
 # Анти-фарм
 ANTIFARM = {
     "daily_message_rep_limit": 20,
-    "message_rep_cd": 30, # Секунд между начислением репутации за сообщения
+    "message_rep_cd": 30,
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"

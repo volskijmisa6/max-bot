@@ -8,9 +8,9 @@ from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute,
                       cmd_unmute, cmd_who_is, cmd_statistics, on_message,
-                      on_invite, handle_callback)
+                      on_invite, handle_callback, cmd_reply_mute)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
-                      add_balance, spend, add_reputation, set_rank)
+                      add_balance, spend, add_reputation, set_rank, save_recent_message)
 from config import RANKS, ECONOMY
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
@@ -38,7 +38,6 @@ logger.info("[INIT] БД готова!")
 
 
 def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
-    """Отправка/обновление сообщения."""
     headers = {
         "Authorization": MAX_API_TOKEN,
         "Content-Type": "application/json"
@@ -75,7 +74,6 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
 
 
 def api_delete(chat_id, message_id):
-    """Мгновенно удаляет сообщение из чата."""
     api_url = f"https://platform-api2.max.ru/messages/{message_id}"
     headers = {
         "Authorization": MAX_API_TOKEN,
@@ -89,8 +87,7 @@ def api_delete(chat_id, message_id):
             logger.info(f"[API DELETE] Сообщение {message_id} успешно удалено")
             return True
         else:
-            logger.warning(
-                f"[API DELETE] Не удалось удалить {message_id}. Статус: {response.status_code}. Проверь права бота в чате!")
+            logger.warning(f"[API DELETE] Не удалось удалить {message_id}. Статус: {response.status_code}")
             return False
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
@@ -137,12 +134,14 @@ def webhook():
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
         username = sender.get("name") or sender.get("username") or "Пользователь"
-
-        # ⬇️ КРИТИЧЕСКИ ВАЖНО: Получаем ID сообщения для удаления
         message_id = body.get("mid")
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
+
+        # ⬇️ СОХРАНЯЕМ message_id для возможности reply-мутов
+        if message_id:
+            save_recent_message(chat_id, message_id, user_id)
 
         logger.info(f"[MSG] {user_id} ({username}): {text}")
 
@@ -157,12 +156,32 @@ def webhook():
         elif text.startswith("/помощь") or text.startswith("/помощ") or text.startswith("/help"):
             reply = cmd_help(chat_id, user_id)
 
-        elif text.startswith("/мут "):
-            args = text.split(maxsplit=2)
-            if len(args) >= 3:
-                reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
+        # ⬇️ НОВАЯ ЛОГИКА: /мут с reply или без
+        elif text.startswith("/мут"):
+            reply_to = body.get("reply_to", {})
+            reply_message_id = reply_to.get("mid") if reply_to else None
+
+            if reply_message_id:
+                # Reply-мут: мутим автора сообщения, на которое отвечают
+                result = cmd_reply_mute(chat_id, user_id, reply_message_id)
+
+                if isinstance(result, dict):
+                    # Удаляем сообщение нарушителя
+                    if api_delete(chat_id, reply_message_id):
+                        reply = result["text"] + "\n🗑️ Сообщение нарушителя удалено."
+                    else:
+                        reply = result["text"] + "\n⚠️ Не удалось удалить сообщение (проверь права бота в чате)."
+                else:
+                    reply = result
             else:
-                reply = "❌ Формат: `/мут <user_id> <часы>`"
+                # Старый формат: /мут <user_id> <часы>
+                args = text.split(maxsplit=2)
+                if len(args) >= 3:
+                    reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
+                elif len(args) == 2:
+                    reply = cmd_mute(chat_id, user_id, args[1].strip(), "1")
+                else:
+                    reply = "❌ Ответь на сообщение нарушителя и напиши `/мут`, или используй формат: `/мут <user_id> <часы>`"
 
         elif text.startswith("/размут "):
             args = text.split(maxsplit=1)
@@ -202,7 +221,7 @@ def webhook():
                         else:
                             reply = "❌ Доступные типы: монеты, репутация"
                     except:
-                        reply = "❌ Формат: `/выдать <user_id> <тип> <сумма>`\nТипы: монеты, репутация"
+                        reply = "❌ Формат: `/выдать <user_id> <тип> <сумма>`"
                 else:
                     reply = "❌ Формат: `/выдать <user_id> <тип> <сумма>`"
 
@@ -229,7 +248,7 @@ def webhook():
                         else:
                             reply = "❌ Доступные типы: монеты, репутация"
                     except:
-                        reply = "❌ Формат: `/забрать <user_id> <тип> <сумма>`\nТипы: монеты, репутация"
+                        reply = "❌ Формат: `/забрать <user_id> <тип> <сумма>`"
                 else:
                     reply = "❌ Формат: `/забрать <user_id> <тип> <сумма>`"
 
@@ -263,7 +282,6 @@ def webhook():
             reply = cmd_who_is(chat_id, query)
 
         else:
-            # ⬇️ ПЕРЕДАЁМ message_id и api_delete в on_message
             on_message(chat_id, user_id, text, username=username, message_id=message_id,
                        api_send_func=api_send, api_delete_func=api_delete)
             return jsonify({"ok": True})
