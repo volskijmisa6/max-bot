@@ -7,7 +7,7 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
-                    ACHIEVEMENTS, BOOSTS, LOTTERY)
+                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM)
 from datetime import datetime, timedelta
 import logging
 import random
