@@ -568,6 +568,43 @@ def has_active_boost(chat_id, user_id, boost_id):
     return boost_id in boosts
 
 
+# === АУКЦИОН ===
+def get_active_auction(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT * FROM auction 
+                WHERE chat_id=%s AND status='active' AND ends_at > NOW()
+                ORDER BY ends_at DESC LIMIT 1""", (str(chat_id),))
+            return cur.fetchone()
+
+
+def place_bid(chat_id, user_id, amount):
+    auction = get_active_auction(chat_id)
+    if not auction:
+        return False, "Сейчас нет активного аукциона"
+
+    if amount <= auction["current_bid"]:
+        return False, f"Ставка должна быть больше {auction['current_bid']}"
+
+    user = get_user(chat_id, user_id)
+    if user["balance"] < amount:
+        return False, "Недостаточно монет"
+
+    # Возвращаем предыдущему bidder его ставку
+    if auction["current_bidder"]:
+        add_balance(chat_id, auction["current_bidder"], auction["current_bid"])
+
+    # Списываем у нового bidder
+    spend(chat_id, user_id, amount)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE auction SET current_bid = %s, current_bidder = %s 
+                WHERE id = %s""", (amount, str(user_id), auction["id"]))
+
+    return True, f"Ставка {amount} принята!"
+
+
 # === ЛОТЕРЕЯ ===
 def buy_lottery_ticket(chat_id, user_id):
     from config import LOTTERY
