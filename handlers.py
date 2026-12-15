@@ -3,11 +3,15 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_conn, update_username, update_streak, save_recent_message,
                       init_daily_quests, get_user_quests, update_quest_progress, claim_quest_reward,
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
-                      get_active_auction, place_bid, check_achievements, get_all_users)
-from config import RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO, ACHIEVEMENTS
+                      get_active_auction, place_bid, check_achievements, get_all_users,
+                      get_user_boosts, add_boost, has_active_boost,
+                      buy_lottery_ticket, get_lottery_info)
+from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
+                    ACHIEVEMENTS, BOOSTS, LOTTERY)
 from datetime import datetime, timedelta
 import logging
 import random
+import math
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +54,8 @@ def cmd_start(chat_id, user_id, username):
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
 
-    # Обновляем серию
     new_streak, streak_bonus = update_streak(chat_id, user_id)
-
-    # Собираем доход от питомцев
     pet_income = collect_pet_income(chat_id, user_id)
-
-    # Обновляем пользователя
     user = get_user(chat_id, user_id)
 
     text = f"""👋 **Привет, {get_display_name(user)}!**
@@ -78,6 +77,8 @@ def cmd_start(chat_id, user_id, username):
         [{"type": "callback", "text": "🎰 Казино", "payload": "casino_menu"}],
         [{"type": "callback", "text": "🐾 Питомцы", "payload": "pets"}],
         [{"type": "callback", "text": "📦 Сундуки", "payload": "chests"}],
+        [{"type": "callback", "text": "⚡ Бусты", "payload": "boosts"}],
+        [{"type": "callback", "text": "🎟️ Лотерея", "payload": "lottery"}],
         [{"type": "callback", "text": "👤 Профиль", "payload": "profile"}],
         [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
@@ -101,6 +102,7 @@ def cmd_profile(chat_id, user_id):
 🎰 Игр в казино: **{user['casino_plays'] or 0}**
 📦 Сундуков открыто: **{user['chests_opened'] or 0}**
 🎁 Подарков отправлено: **{user['gifts_sent'] or 0}**
+⚡ Бустов куплено: **{user['boosts_count'] or 0}**
 🎁 Ежедневный бонус: **{rank_data['daily_coins']}** монет"""
 
     if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
@@ -174,7 +176,7 @@ def cmd_buy_decor(chat_id, user_id, item_id):
     if rank_id < item["min_rank"]: return f"❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
     if spend(chat_id, user_id, item["price"]):
         update_decor(chat_id, user_id, item["type"], item_id)
-        update_quest_progress(chat_id, user_id, "chest1", 0)  # Не квест, но для статистики
+        check_achievements(chat_id, user_id)
         return f"✅ Куплено: **{item['name']}**!"
     return "❌ Недостаточно монет"
 
@@ -206,6 +208,7 @@ def cmd_quest_claim(chat_id, user_id, quest_idx):
 def cmd_work_menu(chat_id, user_id):
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
+    rank_id = rank_data["id"]
 
     text = f"""💼 **Работа**
 🏅 Твой ранг: **{user['rank']}** (множитель x{rank_data['work_multiplier']})
@@ -215,7 +218,14 @@ def cmd_work_menu(chat_id, user_id):
     buttons = []
     for job_id, job in JOBS.items():
         pay = int(job["base_pay"] * rank_data["work_multiplier"])
-        buttons.append([{"type": "callback", "text": f"{job['name']} — {pay}💰", "payload": f"work_do_{job_id}"}])
+
+        if rank_id < job["min_rank"]:
+            required_rank = RANKS[job["min_rank"]]["name"]
+            buttons.append(
+                [{"type": "callback", "text": f"🔒 {job['name']} — нужен {required_rank}", "payload": "work_locked"}])
+        else:
+            buttons.append([{"type": "callback", "text": f"{job['name']} — {pay}💰", "payload": f"work_do_{job_id}"}])
+
     buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
 
@@ -225,8 +235,12 @@ def cmd_work_do(chat_id, user_id, job_id):
     job = JOBS[job_id]
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
+    rank_id = rank_data["id"]
 
-    # Проверка кулдауна
+    if rank_id < job["min_rank"]:
+        required_rank = RANKS[job["min_rank"]]["name"]
+        return f"❌ Профессия **{job['name']}** доступна с ранга **{required_rank}**"
+
     if user.get("last_work_at"):
         last_work = parse_datetime(user["last_work_at"])
         cooldown_until = last_work + timedelta(hours=job["cooldown_hours"])
@@ -234,8 +248,11 @@ def cmd_work_do(chat_id, user_id, job_id):
             hours_left = int((cooldown_until - datetime.now()).total_seconds() / 3600) + 1
             return f"⏳ Отдыхай! Сможешь работать через **{hours_left}ч**"
 
-    pay = int(job["base_pay"] * rank_data["work_multiplier"])
-    # Случайный бонус 0-50%
+    multiplier = rank_data["work_multiplier"]
+    if has_active_boost(chat_id, user_id, "work_x2"):
+        multiplier *= 2
+
+    pay = int(job["base_pay"] * multiplier)
     bonus = random.randint(0, int(pay * 0.5))
     total = pay + bonus
 
@@ -247,12 +264,15 @@ def cmd_work_do(chat_id, user_id, job_id):
                 WHERE chat_id=%s AND user_id=%s""", (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "work1", 1)
+    check_achievements(chat_id, user_id)
 
     text = f"""💼 **{job['name']}**
 
 💰 Заработано: **{pay}** монет"""
     if bonus > 0:
         text += f"\n🎉 Бонус: **+{bonus}** монет!"
+    if has_active_boost(chat_id, user_id, "work_x2"):
+        text += f"\n⚡ Буст x2 активен!"
     text += f"\n\n⏳ Следующая смена через **{job['cooldown_hours']}ч**"
 
     return text
@@ -265,9 +285,9 @@ def cmd_casino_menu(chat_id, user_id):
 
 🎮 Выбери игру:"""
     buttons = [
-        [{"type": "callback", "text": "🎡 Рулетка (x2/x3/x5)", "payload": "casino_roulette"}],
-        [{"type": "callback", "text": "🎲 Кости (угадай число)", "payload": "casino_dice"}],
-        [{"type": "callback", "text": "🚀 Краш (x1-x10)", "payload": "casino_crash"}],
+        [{"type": "callback", "text": "🎡 Рулетка (x2/x3)", "payload": "casino_roulette"}],
+        [{"type": "callback", "text": "🎲 Кости (x5)", "payload": "casino_dice"}],
+        [{"type": "callback", "text": "🚀 Краш (до x10)", "payload": "casino_crash"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
     return {"text": text, "buttons": buttons}
@@ -291,6 +311,7 @@ def cmd_roulette(chat_id, user_id, bet):
                         (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "casino1", 1)
+    check_achievements(chat_id, user_id)
 
     if multiplier == 0:
         return f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!"
@@ -313,11 +334,12 @@ def cmd_dice(chat_id, user_id, bet, guess):
                         (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "casino1", 1)
+    check_achievements(chat_id, user_id)
 
     if dice == guess:
-        winnings = bet * 5
+        winnings = bet * CASINO["dice_multiplier"]
         add_balance(chat_id, user_id, winnings)
-        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x5)"
+        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})"
     else:
         return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет"
 
@@ -330,8 +352,8 @@ def cmd_crash(chat_id, user_id, bet, cashout):
 
     spend(chat_id, user_id, bet)
 
-    # Случайный краш между 1.0x и 15x
-    crash_point = 1 + random.random() * 14
+    crash_point = 1 - math.log(1 - random.random() * 0.99) / CASINO["crash_lambda"]
+    crash_point = min(crash_point, 50)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -339,6 +361,7 @@ def cmd_crash(chat_id, user_id, bet, cashout):
                         (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "casino1", 1)
+    check_achievements(chat_id, user_id)
 
     if crash_point >= cashout:
         winnings = int(bet * cashout)
@@ -390,8 +413,7 @@ def cmd_pets(chat_id, user_id):
 
 
 def cmd_pet_buy(chat_id, user_id, pet_type):
-    return "📝 Напиши: `/купить_питомца {pet_type} <имя>`\nПример: `/купить_питомца {pet_type} Барсик`".replace(
-        "{pet_type}", pet_type)
+    return f"📝 Напиши: `/купить_питомца {pet_type} <имя>`\nПример: `/купить_питомца {pet_type} Барсик`"
 
 
 def cmd_pet_feed(chat_id, user_id, pet_type):
@@ -439,9 +461,93 @@ def cmd_chest_open(chat_id, user_id, chest_id):
                         (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "chest1", 1)
+    check_achievements(chat_id, user_id)
 
     emoji = "🎉" if reward >= chest["rewards"][-1] else "✨" if reward >= chest["rewards"][1] else "💫"
     return f"{chest['name']}\n\n{emoji} Выпало: **{reward}** монет!"
+
+
+def cmd_boosts(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    active_boosts = get_user_boosts(chat_id, user_id)
+
+    text = f"""⚡ **Бусты**
+💰 Баланс: **{user['balance']}** монет
+
+"""
+    if active_boosts:
+        text += "**Активные бусты:**\n"
+        for boost_id, end_time in active_boosts.items():
+            boost = BOOSTS[boost_id]
+            ends = parse_datetime(end_time)
+            hours_left = int((ends - datetime.now()).total_seconds() / 3600) + 1
+            text += f"• {boost['name']} — ещё **{hours_left}ч**\n"
+        text += "\n"
+
+    text += "**Магазин бустов:**"
+
+    buttons = []
+    for boost_id, boost in BOOSTS.items():
+        buttons.append(
+            [{"type": "callback", "text": f"{boost['name']} — {boost['price']}💰 ({boost['duration_hours']}ч)",
+              "payload": f"boost_buy_{boost_id}"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_boost_buy(chat_id, user_id, boost_id):
+    if boost_id not in BOOSTS: return "❌ Буст не найден"
+    boost = BOOSTS[boost_id]
+    user = get_user(chat_id, user_id)
+
+    if user["balance"] < boost["price"]:
+        return f"❌ Нужно {boost['price']} монет"
+
+    if not spend(chat_id, user_id, boost["price"]):
+        return "❌ Ошибка списания"
+
+    add_boost(chat_id, user_id, boost_id, boost["duration_hours"])
+    update_quest_progress(chat_id, user_id, "boost1", 1)
+    check_achievements(chat_id, user_id)
+
+    return f"✅ Куплен буст **{boost['name']}** на **{boost['duration_hours']}ч**!"
+
+
+def cmd_lottery(chat_id, user_id):
+    lottery_info = get_lottery_info(chat_id)
+    user = get_user(chat_id, user_id)
+
+    text = f"""🎟️ **Ежедневная лотерея**
+
+💰 Баланс: **{user['balance']}** монет
+🎫 Цена билета: **{LOTTERY['ticket_price']}** монет
+
+📊 **Статистика:**
+• Продано билетов: **{lottery_info['tickets_sold']}**
+• Участников: **{lottery_info['unique_players']}**
+• Банк: **{lottery_info['bank']}** монет
+
+⏰ Следующий розыгрыш: **{lottery_info['next_draw']}**
+
+🏆 **Призы:**
+• 1-е место: **{LOTTERY['winner_percent']}%** банка
+• 2-е место: **{LOTTERY['second_place_percent']}%** банка
+• 3-е место: **{LOTTERY['third_place_percent']}%** банка"""
+
+    buttons = [
+        [{"type": "callback", "text": f"🎫 Купить билет ({LOTTERY['ticket_price']}💰)", "payload": "lottery_buy"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
+    ]
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_lottery_buy(chat_id, user_id):
+    success, msg = buy_lottery_ticket(chat_id, user_id)
+    if success:
+        return f"✅ {msg} Удачи в розыгрыше!"
+    return f"❌ {msg}"
 
 
 def cmd_gift(chat_id, user_id, target_id, amount):
@@ -466,6 +572,7 @@ def cmd_gift(chat_id, user_id, target_id, amount):
                         (str(chat_id), str(user_id)))
 
     update_quest_progress(chat_id, user_id, "gift1", 1)
+    check_achievements(chat_id, user_id)
     return f"🎁 Ты подарил **{amount}** монет пользователю **{get_user_name(target)}**!"
 
 
@@ -528,7 +635,7 @@ def cmd_help(chat_id, user_id):
     text = f"""📖 **Помощь**
 
 💰 **Заработок монет:**
-• 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ECONOMY['daily_message_limit']}/день)
+• 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
 • 🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет
 • 💼 Работа: от 30 до 250 монет
 • 📜 Квесты: 50-300 монет
@@ -536,6 +643,8 @@ def cmd_help(chat_id, user_id):
 • 📦 Сундуки: случайные награды
 • 🐾 Питомцы: пассивный доход
 • 🔥 Серия входов: бонусы до 10000 монет
+• ⚡ Бусты: временные улучшения
+• 🎟️ Лотерея: ежедневный розыгрыш
 
 🎮 **Команды:**
 • `/старт` — Главное меню
@@ -544,7 +653,11 @@ def cmd_help(chat_id, user_id):
 • `/топ` — Рейтинг игроков
 • `/достижения` — Твои ачивки
 • `/подарок <ID> <сумма>` — Подарить монеты
-• `/кто <ник>` — Найти игрока"""
+• `/кто <ник>` — Найти игрока
+• `/рулетка <ставка>` — Казино рулетка
+• `/кости <ставка> <число>` — Казино кости
+• `/краш <ставка> <множитель>` — Казино краш
+• `/купить_питомца <тип> <имя>` — Купить питомца"""
 
     if has_perm(chat_id, user_id, "mute_1h"):
         text += """
@@ -770,6 +883,11 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "pets": return cmd_pets(chat_id, user_id)
     if callback_data == "pets_collect": return cmd_pets_collect(chat_id, user_id)
     if callback_data == "chests": return cmd_chests(chat_id, user_id)
+    if callback_data == "boosts": return cmd_boosts(chat_id, user_id)
+    if callback_data == "lottery": return cmd_lottery(chat_id, user_id)
+    if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
+    if callback_data == "work_locked": return "❌ Эта профессия заблокирована. Повысь ранг!"
+
     if callback_data == "back_to_start":
         user = get_user(chat_id, user_id)
         return cmd_start(chat_id, user_id, user.get("username"))
@@ -790,5 +908,7 @@ def handle_callback(chat_id, user_id, callback_data):
                                                                   callback_data.replace("pet_feed_", ""))
     if callback_data.startswith("chest_open_"): return cmd_chest_open(chat_id, user_id,
                                                                       callback_data.replace("chest_open_", ""))
+    if callback_data.startswith("boost_buy_"): return cmd_boost_buy(chat_id, user_id,
+                                                                    callback_data.replace("boost_buy_", ""))
 
     return "❓ Неизвестная команда"

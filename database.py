@@ -4,6 +4,7 @@ from psycopg2.extras import RealDictCursor
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import random
+import json
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
@@ -44,10 +45,13 @@ def init_db():
                     casino_plays INTEGER DEFAULT 0,
                     chests_opened INTEGER DEFAULT 0,
                     gifts_sent INTEGER DEFAULT 0,
+                    boosts_count INTEGER DEFAULT 0,
                     achievements TEXT DEFAULT '',
                     daily_quests TEXT DEFAULT '',
                     daily_quests_progress TEXT DEFAULT '',
                     quests_reset_date DATE,
+                    boosts TEXT DEFAULT '{}',
+                    lottery_wins INTEGER DEFAULT 0,
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
@@ -98,6 +102,14 @@ def init_db():
                     current_bidder TEXT,
                     ends_at TIMESTAMP NOT NULL,
                     status TEXT DEFAULT 'active'
+                );
+
+                CREATE TABLE IF NOT EXISTS lottery_tickets (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    date TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
             """)
 
@@ -188,7 +200,6 @@ def update_decor(chat_id, user_id, decor_type, decor_value):
 
 
 def update_streak(chat_id, user_id):
-    """Обновляет серию входов. Возвращает (новый streak, бонус)."""
     from config import STREAK_BONUSES
     today = datetime.now().date().isoformat()
     yesterday = (datetime.now() - timedelta(days=1)).date().isoformat()
@@ -211,7 +222,6 @@ def update_streak(chat_id, user_id):
             else:
                 new_streak = 1
 
-            # Считаем бонус
             bonus = 0
             for days, reward in STREAK_BONUSES:
                 if new_streak == days:
@@ -231,7 +241,7 @@ def update_streak(chat_id, user_id):
 
 def record_message(chat_id, user_id):
     """Записывает сообщение и начисляет монеты. Возвращает количество начисленных монет."""
-    from config import ECONOMY
+    from config import ECONOMY, ANTIFARM
     today = datetime.now().date().isoformat()
     now = datetime.now()
 
@@ -244,7 +254,7 @@ def record_message(chat_id, user_id):
             # Проверка кулдауна
             if user["last_message_at"]:
                 last_msg = parse_datetime(user["last_message_at"])
-                if (now - last_msg).total_seconds() < ECONOMY["message_cd"]:
+                if (now - last_msg).total_seconds() < ANTIFARM["message_cd"]:
                     return 0
 
             # Сброс дневного счётчика
@@ -254,17 +264,32 @@ def record_message(chat_id, user_id):
                     (today, str(chat_id), str(user_id)))
                 user["messages_today"] = 0
 
-            if user["messages_today"] >= ECONOMY["daily_message_limit"]:
+            # Проверяем буст "без лимита"
+            no_limit = False
+            try:
+                no_limit = has_active_boost(chat_id, user_id, "no_limit")
+            except:
+                pass
+
+            if not no_limit and user["messages_today"] >= ANTIFARM["daily_message_limit"]:
                 return 0
+
+            # Начисляем монеты (с учётом буста x2)
+            coins = ECONOMY["message_coins"]
+            try:
+                if has_active_boost(chat_id, user_id, "msg_x2"):
+                    coins *= 2
+            except:
+                pass
 
             cur.execute("""UPDATE users SET 
                 balance = balance + %s,
                 messages_today = messages_today + 1,
                 last_message_at = %s
                 WHERE chat_id=%s AND user_id=%s""",
-                        (ECONOMY["message_coins"], now, str(chat_id), str(user_id)))
+                        (coins, now, str(chat_id), str(user_id)))
 
-            return ECONOMY["message_coins"]
+            return coins
 
 
 def save_recent_message(chat_id, message_id, user_id):
@@ -317,7 +342,6 @@ def is_bot_owner(user_id, chat_id):
 
 # === КВЕСТЫ ===
 def init_daily_quests(chat_id, user_id):
-    """Инициализирует ежедневные квесты."""
     from config import QUEST_POOL
     today = datetime.now().date().isoformat()
 
@@ -329,7 +353,6 @@ def init_daily_quests(chat_id, user_id):
             if user and user["quests_reset_date"] == today:
                 return
 
-            # Выбираем 3 случайных квеста
             quests = random.sample(QUEST_POOL, 3)
             quest_ids = ",".join([q["id"] for q in quests])
             progress = ",".join(["0"] * 3)
@@ -340,8 +363,7 @@ def init_daily_quests(chat_id, user_id):
 
 
 def get_user_quests(chat_id, user_id):
-    """Возвращает текущие квесты пользователя."""
-    from config import QUEST_POOL, QUEST_POOL as QP
+    from config import QUEST_POOL
     user = get_user(chat_id, user_id)
     if not user or not user.get("daily_quests"):
         init_daily_quests(chat_id, user_id)
@@ -363,7 +385,6 @@ def get_user_quests(chat_id, user_id):
 
 
 def update_quest_progress(chat_id, user_id, quest_id, amount=1):
-    """Обновляет прогресс квеста."""
     from config import QUEST_POOL
     user = get_user(chat_id, user_id)
     if not user or not user.get("daily_quests"): return None
@@ -378,6 +399,8 @@ def update_quest_progress(chat_id, user_id, quest_id, amount=1):
     if not quest_data: return None
 
     current = int(progress[idx]) if idx < len(progress) else 0
+    if current < 0: return None  # Уже забрали награду
+
     new_progress = min(current + amount, quest_data["target"])
     progress[idx] = str(new_progress)
 
@@ -392,7 +415,6 @@ def update_quest_progress(chat_id, user_id, quest_id, amount=1):
 
 
 def claim_quest_reward(chat_id, user_id, quest_idx):
-    """Забирает награду за выполненный квест."""
     from config import QUEST_POOL
     user = get_user(chat_id, user_id)
     if not user: return None
@@ -408,14 +430,10 @@ def claim_quest_reward(chat_id, user_id, quest_idx):
 
     current = int(progress[quest_idx])
     if current < quest_data["target"]: return None
-
-    # Проверяем, не забрали ли уже награду (помечаем как -1)
     if current < 0: return None
 
-    # Выдаём награду
     add_balance(chat_id, user_id, quest_data["reward"])
 
-    # Помечаем квест как забранный
     progress[quest_idx] = "-1"
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -473,13 +491,20 @@ def feed_pet(chat_id, user_id, pet_type):
 
 
 def collect_pet_income(chat_id, user_id):
-    """Собирает пассивный доход от питомцев."""
     from config import PETS
     pets = get_user_pets(chat_id, user_id)
     if not pets: return 0
 
     total_income = 0
     now = datetime.now()
+
+    # Проверка буста x2 питомцев
+    pet_multiplier = 1.0
+    try:
+        if has_active_boost(chat_id, user_id, "pet_x2"):
+            pet_multiplier = 2.0
+    except:
+        pass
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -492,9 +517,9 @@ def collect_pet_income(chat_id, user_id):
 
                 hours = (now - last_fed).total_seconds() / 3600
                 if hours < 0: continue
-                if hours > 24: hours = 24  # Максимум 24 часа дохода
+                if hours > 24: hours = 24
 
-                income = int(pet_data["income_per_hour"] * hours)
+                income = int(pet_data["income_per_hour"] * hours * pet_multiplier)
                 if income > 0:
                     total_income += income
                     cur.execute("""UPDATE pets SET last_fed = CURRENT_TIMESTAMP 
@@ -507,40 +532,126 @@ def collect_pet_income(chat_id, user_id):
     return total_income
 
 
-# === АУКЦИОН ===
-def get_active_auction(chat_id):
+# === БУСТЫ ===
+def get_user_boosts(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    if not user or not user.get("boosts"):
+        return {}
+
+    try:
+        boosts = json.loads(user["boosts"])
+    except:
+        return {}
+
+    now = datetime.now()
+    active_boosts = {}
+    for boost_id, end_time in boosts.items():
+        if parse_datetime(end_time) > now:
+            active_boosts[boost_id] = end_time
+
+    return active_boosts
+
+
+def add_boost(chat_id, user_id, boost_id, duration_hours):
+    boosts = get_user_boosts(chat_id, user_id)
+    end_time = datetime.now() + timedelta(hours=duration_hours)
+    boosts[boost_id] = end_time.isoformat()
+
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""SELECT * FROM auction 
-                WHERE chat_id=%s AND status='active' AND ends_at > NOW()
-                ORDER BY ends_at DESC LIMIT 1""", (str(chat_id),))
-            return cur.fetchone()
+            cur.execute("UPDATE users SET boosts = %s, boosts_count = boosts_count + 1 WHERE chat_id=%s AND user_id=%s",
+                        (json.dumps(boosts), str(chat_id), str(user_id)))
 
 
-def place_bid(chat_id, user_id, amount):
-    auction = get_active_auction(chat_id)
-    if not auction: return False, "Сейчас нет активного аукциона"
+def has_active_boost(chat_id, user_id, boost_id):
+    boosts = get_user_boosts(chat_id, user_id)
+    return boost_id in boosts
 
-    if amount <= auction["current_bid"]:
-        return False, f"Ставка должна быть больше {auction['current_bid']}"
 
-    user = get_user(chat_id, user_id)
-    if user["balance"] < amount:
+# === ЛОТЕРЕЯ ===
+def buy_lottery_ticket(chat_id, user_id):
+    from config import LOTTERY
+    if not spend(chat_id, user_id, LOTTERY["ticket_price"]):
         return False, "Недостаточно монет"
 
-    # Возвращаем предыдущему bidder его ставку
-    if auction["current_bidder"]:
-        add_balance(chat_id, auction["current_bidder"], auction["current_bid"])
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO lottery_tickets (chat_id, user_id, date)
+                VALUES (%s, %s, %s)""", (str(chat_id), str(user_id), today))
 
-    # Списываем у нового bidder
-    spend(chat_id, user_id, amount)
+    return True, "Билет куплен!"
+
+
+def get_lottery_info(chat_id):
+    from config import LOTTERY
+    today = datetime.now().date().isoformat()
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""UPDATE auction SET current_bid = %s, current_bidder = %s 
-                WHERE id = %s""", (amount, str(user_id), auction["id"]))
+            cur.execute("""SELECT COUNT(*) AS count FROM lottery_tickets 
+                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
+            tickets_sold = cur.fetchone()['count']
 
-    return True, f"Ставка {amount} принята!"
+            cur.execute("""SELECT COUNT(DISTINCT user_id) AS count 
+                FROM lottery_tickets WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
+            unique_players = cur.fetchone()['count']
+
+    bank = tickets_sold * LOTTERY["ticket_price"]
+
+    return {
+        "tickets_sold": tickets_sold,
+        "unique_players": unique_players,
+        "bank": bank,
+        "next_draw": f"сегодня в {LOTTERY['draw_hour']}:00"
+    }
+
+
+def draw_lottery(chat_id):
+    from config import LOTTERY
+    today = datetime.now().date().isoformat()
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT DISTINCT user_id FROM lottery_tickets 
+                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
+            players = cur.fetchall()
+
+            if not players:
+                return None
+
+            cur.execute("""SELECT COUNT(*) AS count FROM lottery_tickets 
+                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
+            tickets_sold = cur.fetchone()['count']
+
+            bank = tickets_sold * LOTTERY["ticket_price"]
+
+            winners = []
+            remaining_players = list(players)
+
+            if remaining_players:
+                winner = random.choice(remaining_players)
+                prize = int(bank * LOTTERY["winner_percent"] / 100)
+                winners.append((winner['user_id'], prize))
+                remaining_players = [p for p in remaining_players if p['user_id'] != winner['user_id']]
+
+            if remaining_players:
+                winner = random.choice(remaining_players)
+                prize = int(bank * LOTTERY["second_place_percent"] / 100)
+                winners.append((winner['user_id'], prize))
+                remaining_players = [p for p in remaining_players if p['user_id'] != winner['user_id']]
+
+            if remaining_players:
+                winner = random.choice(remaining_players)
+                prize = int(bank * LOTTERY["third_place_percent"] / 100)
+                winners.append((winner['user_id'], prize))
+
+            for user_id, prize in winners:
+                add_balance(chat_id, user_id, prize)
+                cur.execute("UPDATE users SET lottery_wins = lottery_wins + 1 WHERE chat_id=%s AND user_id=%s",
+                            (str(chat_id), str(user_id)))
+
+            return winners
 
 
 # === ДОСТИЖЕНИЯ ===
@@ -575,10 +686,13 @@ def check_achievement_condition(chat_id, user_id, key, user):
     if key == "worker_10": return (user["work_count"] or 0) >= 10
     if key == "worker_100": return (user["work_count"] or 0) >= 100
     if key == "gambler_10": return (user["casino_plays"] or 0) >= 10
+    if key == "gambler_100": return (user["casino_plays"] or 0) >= 100
     if key == "pet_owner": return len(get_user_pets(chat_id, user_id)) >= 1
     if key == "pet_collector": return len(get_user_pets(chat_id, user_id)) >= 5
     if key == "chest_opener": return (user["chests_opened"] or 0) >= 10
     if key == "gifter": return (user["gifts_sent"] or 0) >= 10
+    if key == "boost_user": return (user["boosts_count"] or 0) >= 5
+    if key == "lottery_winner": return (user["lottery_wins"] or 0) >= 1
     if key == "decorator":
         return sum(1 for t in ["color", "frame", "title"] if user.get(f"decor_{t}")) >= 3
     if key == "rank_5":

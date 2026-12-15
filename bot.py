@@ -125,12 +125,9 @@ def webhook():
             reply = cmd_top(chat_id, user_id)
         elif text.startswith("/достижения"):
             reply = cmd_achievements(chat_id, user_id)
-
-        # Работа
         elif text.startswith("/работа"):
             reply = cmd_work_menu(chat_id, user_id)
 
-        # Казино
         elif text.startswith("/рулетка "):
             try:
                 bet = int(text.split()[1])
@@ -154,20 +151,16 @@ def webhook():
             except:
                 reply = "❌ Формат: `/краш <ставка> <множитель>`"
 
-        # Питомцы
         elif text.startswith("/купить_питомца "):
             try:
                 parts = text.split(maxsplit=2)
                 pet_type = parts[1]
                 pet_name = parts[2] if len(parts) > 2 else None
                 success, msg = buy_pet(chat_id, user_id, pet_type, pet_name)
-                if success:
-                    update_quest_progress(chat_id, user_id, "chest1", 0)
                 reply = f"{'✅' if success else '❌'} {msg}"
             except:
                 reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
 
-        # Подарки
         elif text.startswith("/подарок "):
             try:
                 parts = text.split()
@@ -177,7 +170,6 @@ def webhook():
             except:
                 reply = "❌ Формат: `/подарок <ID> <сумма>`"
 
-        # Муты
         elif text.startswith("/мут"):
             reply_to = body.get("reply_to", {})
             reply_message_id = reply_to.get("mid") if reply_to else None
@@ -202,7 +194,6 @@ def webhook():
             args = text.split(maxsplit=1)
             reply = cmd_unmute(chat_id, user_id, args[1].strip()) if len(args) > 1 else "❌ Формат: `/размут <ID>`"
 
-        # Владелец
         elif text.startswith("/назначить_владельца"):
             current_owner = get_bot_owner(chat_id)
             if current_owner:
