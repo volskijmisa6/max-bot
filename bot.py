@@ -197,25 +197,22 @@ def webhook():
         elif text.startswith("/мут"):
             reply_to = body.get("reply_to", {})
             reply_message_id = reply_to.get("mid") if reply_to else None
+
             if reply_message_id:
+                # Тихий мут через ответ на сообщение
                 result = cmd_reply_mute(chat_id, user_id, reply_message_id)
                 if isinstance(result, dict):
-                    # Пытаемся удалить сообщение нарушителя
-                    deleted = api_delete(chat_id, reply_message_id)
-                    if deleted:
-                        reply = result["text"] + "\n🗑️ Сообщение нарушителя удалено."
-                    else:
-                        reply = result["text"] + "\n⚠️ Не удалось удалить сообщение (проверь права бота в чате)."
-                else:
-                    reply = result
+                    api_delete(chat_id, reply_message_id)  # Просто удаляем, без уведомлений
+                # reply не присваивается, поэтому бот молчит
+
             else:
+                # Тихий ручной мут: /мут <ID> <часы>
                 args = text.split(maxsplit=2)
                 if len(args) >= 3:
-                    reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
+                    cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
                 elif len(args) == 2:
-                    reply = cmd_mute(chat_id, user_id, args[1].strip(), "1")
-                else:
-                    reply = "❌ Ответь на сообщение + `/мут` или `/мут <ID> <часы>`"
+                    cmd_mute(chat_id, user_id, args[1].strip(), "1")
+                # reply не присваивается, бот молчит
         elif text.startswith("/размут "):
             args = text.split(maxsplit=1)
             reply = cmd_unmute(chat_id, user_id, args[1].strip()) if len(args) > 1 else "❌ Формат: `/размут <ID>`"
