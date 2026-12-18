@@ -763,7 +763,6 @@ def cmd_statistics(chat_id, requester_id):
 
 
 def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
-    """Передача прав владельца бота другому участнику."""
     if not is_bot_owner(current_owner_id, chat_id):
         return "❌ Только текущий владелец бота может передать права!"
 
@@ -791,22 +790,20 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
-    # ⬇️ ПРОВЕРКА МУТА
+    # ⬇️ ПРОВЕРКА МУТА (Тихая)
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
-            # 1. Всё ещё в муте: ТИХО удаляем сообщение, никаких уведомлений
+            # Всё ещё в муте: ТИХО удаляем сообщение, никаких уведомлений
             if api_delete_func and message_id:
                 api_delete_func(chat_id, message_id)
             return None
         else:
-            # 2. Время мута истекло: ТИХО размучиваем и делаем ОДНО уведомление
+            # Время мута истекло: ТИХО размучиваем и делаем ОДНО уведомление
             remove_mute(chat_id, user_id)
             if api_send_func:
                 api_send_func(chat_id, f"✅ **{get_user_name(user)}** размучен (время мута истекло).")
             # Не делаем return None, чтобы текущее сообщение пользователя обработалось нормально
-
-    # ... дальше идёт остальной код on_message (начисление монет, квесты, ачивки) без изменений ...
 
     coins_earned = record_message(chat_id, user_id)
 
