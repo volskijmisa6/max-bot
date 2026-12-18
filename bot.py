@@ -115,15 +115,6 @@ def webhook():
         sender = message.get("sender", {})
         recipient = message.get("recipient", {})
 
-        # ⬇️ ПОЛНОЕ ЛОГИРОВАНИЕ СТРУКТУРЫ
-        logger.info(f"[DEBUG] === FULL WEBHOOK DATA ===")
-        logger.info(f"[DEBUG] data: {data}")
-        logger.info(f"[DEBUG] message: {message}")
-        logger.info(f"[DEBUG] body: {body}")
-        logger.info(f"[DEBUG] sender: {sender}")
-        logger.info(f"[DEBUG] recipient: {recipient}")
-        logger.info(f"[DEBUG] =========================")
-
         text = body.get("text", "").strip()
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
@@ -137,8 +128,6 @@ def webhook():
             save_recent_message(chat_id, current_message_id, user_id)
 
         reply = None
-
-        # ... дальше идёт весь остальной код обработки команд (if text.startswith("/старт") и т.д.) ...
 
         if text.startswith("/старт"):
             reply = cmd_start(chat_id, user_id, username)
@@ -194,25 +183,14 @@ def webhook():
             except:
                 reply = "❌ Формат: `/подарок <ID> <сумма>`"
 
-        # ⬇️ МУТЫ (Исправленная логика поиска reply_to)
+        # ⬇️ МУТЫ (ИСПРАВЛЕННАЯ ЛОГИКА: ищем в message.link)
         elif text.startswith("/мут"):
             reply_message_id = None
 
-            # Ищем ID сообщения, на которое ответили, во всех возможных местах структуры JSON
-            reply_to_obj = body.get("reply_to") or message.get("reply_to")
-
-            if reply_to_obj:
-                if isinstance(reply_to_obj, dict):
-                    reply_message_id = reply_to_obj.get("mid") or reply_to_obj.get("message_id")
-                    # Иногда mid лежит глубже
-                    if not reply_message_id and "message" in reply_to_obj:
-                        reply_message_id = reply_to_obj["message"].get("mid")
-                elif isinstance(reply_to_obj, str):
-                    reply_message_id = reply_to_obj
-
-            # Если через reply_to не нашли, проверяем прямой параметр (редко, но бывает)
-            if not reply_message_id:
-                reply_message_id = body.get("reply_to_message_id")
+            # MAX API хранит информацию об ответе в message.link
+            link = message.get("link")
+            if link and link.get("type") == "reply":
+                reply_message_id = link.get("message", {}).get("mid")
 
             logger.info(f"[MUTE DEBUG] reply_message_id found: {reply_message_id}")
 
