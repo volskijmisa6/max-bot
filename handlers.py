@@ -803,7 +803,6 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
             remove_mute(chat_id, user_id)
             if api_send_func:
                 api_send_func(chat_id, f"✅ **{get_user_name(user)}** размучен (время мута истекло).")
-            # Не делаем return None, чтобы текущее сообщение пользователя обработалось нормально
 
     coins_earned = record_message(chat_id, user_id)
 

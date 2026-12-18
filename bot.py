@@ -9,7 +9,8 @@ from flask import Flask, request, jsonify
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
-                      cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner)
+                      cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner,
+                      cmd_quests, cmd_work_menu)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
@@ -183,7 +184,7 @@ def webhook():
             except:
                 reply = "❌ Формат: `/подарок <ID> <сумма>`"
 
-        # ⬇️ МУТЫ (ИСПРАВЛЕННАЯ ЛОГИКА: ищем в message.link)
+        # ⬇️ МУТЫ (ПРАВИЛЬНАЯ ЛОГИКА: ищем в message.link)
         elif text.startswith("/мут"):
             reply_message_id = None
 
@@ -191,8 +192,6 @@ def webhook():
             link = message.get("link")
             if link and link.get("type") == "reply":
                 reply_message_id = link.get("message", {}).get("mid")
-
-            logger.info(f"[MUTE DEBUG] reply_message_id found: {reply_message_id}")
 
             if reply_message_id:
                 # Мут через ответ на сообщение
