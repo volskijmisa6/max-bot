@@ -28,6 +28,9 @@ if not MAX_API_TOKEN:
     except ImportError:
         MAX_API_TOKEN = "INVALID_TOKEN"
 
+# ⬇️ СПИСОК ДЛЯ ЗАЩИТЫ ОТ ДУБЛЕЙ
+processed_messages = set()
+
 app = Flask(__name__)
 logger.info("[INIT] Инициализация БД...")
 init_db()
@@ -122,6 +125,22 @@ def webhook():
             logger.info("[WEBHOOK] Processing message_created")
             message = data.get("message", {})
             body = message.get("body", {})
+
+            # Получаем уникальный ID сообщения
+            msg_id = body.get("mid") or body.get("message_id")
+
+            # ⬇️ ПРОВЕРКА НА ДУБЛЬ
+            if msg_id and msg_id in processed_messages:
+                logger.info(f"[WEBHOOK] Duplicate message ignored: {msg_id}")
+                return jsonify({"ok": True})
+
+            # Если ID есть, добавляем его в список
+            if msg_id:
+                processed_messages.add(msg_id)
+                # Очищаем список, если он стал слишком большим (чтобы не забивать память)
+                if len(processed_messages) > 1000:
+                    processed_messages.clear()
+
             sender = message.get("sender", {})
             recipient = message.get("recipient", {})
 
@@ -129,7 +148,7 @@ def webhook():
             chat_id = recipient.get("chat_id")
             user_id = sender.get("user_id")
             username = sender.get("name") or sender.get("username") or "Пользователь"
-            current_message_id = body.get("mid") or body.get("message_id")
+            current_message_id = msg_id
 
             logger.info(f"[WEBHOOK] text: {text[:50]}, user_id: {user_id}, chat_id: {chat_id}")
 
