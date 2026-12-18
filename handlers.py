@@ -5,7 +5,7 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
-                      buy_lottery_ticket, get_lottery_info)
+                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM)
 from datetime import datetime, timedelta
@@ -286,7 +286,7 @@ def cmd_casino_menu(chat_id, user_id):
 🎮 Выбери игру:"""
     buttons = [
         [{"type": "callback", "text": "🎡 Рулетка (x2/x3)", "payload": "casino_roulette"}],
-        [{"type": "callback", "text": "🎲 Кости (x5)", "payload": "casino_dice"}],
+        [{"type": "callback", "text": "🎲 Кости (x6)", "payload": "casino_dice"}],
         [{"type": "callback", "text": "🚀 Краш (до x10)", "payload": "casino_crash"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
@@ -668,13 +668,12 @@ def cmd_help(chat_id, user_id):
 • `/мут <ID> <часы>` — ручной мут
 • `/размут <ID>` — снять мут"""
 
-    from database import is_bot_owner
     if is_bot_owner(user_id, chat_id):
         text += """
 
 ━━━━━━━━━━━━━━━━━━
 👑 **Владелец:**
-• `/передать_владельца <ID>` — Передать права владельца другому участнику
+• `/передать_владельца <ID>` — Передать права владельца
 • `/выдать <ID> <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` — забрать монеты
 • `/назначить <ID> <роль>` — назначить роль
@@ -791,13 +790,12 @@ def cmd_statistics(chat_id, requester_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
+# ⬇️ НОВАЯ ФУНКЦИЯ: Передача прав владельца
 def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
     """Передача прав владельца бота другому участнику."""
-    # 1. Проверяем, является ли вызвавший текущим владельцем
     if not is_bot_owner(current_owner_id, chat_id):
         return "❌ Только текущий владелец бота может передать права!"
 
-    # 2. Проверяем, существует ли новый владелец в чате
     new_owner = get_user(chat_id, new_owner_id)
     if not new_owner:
         return "❌ Пользователь с таким ID не найден в этом чате."
@@ -805,16 +803,15 @@ def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
     if str(current_owner_id) == str(new_owner_id):
         return "❌ Вы уже являетесь владельцем!"
 
-    # 3. Обновляем запись в базе данных
     set_bot_owner(chat_id, new_owner_id)
 
-    # 4. Возвращаем сообщение об успехе
     new_name = get_user_name(new_owner)
     return f"""✅ **Права владельца бота успешно переданы!**
 
 👑 Новый владелец: **{new_name}** (ID: `{new_owner_id}`)
 
 Теперь он имеет полный контроль над ботом (выдача монет, назначение ролей, статистика)."""
+
 
 def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):
     ensure_user(chat_id, user_id, username)
@@ -823,7 +820,6 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
-    # Проверка мута
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
@@ -834,22 +830,18 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
                               f"🚫 **{get_user_name(user)}**, ты в муте до **{mute_time.strftime('%H:%M %d.%m')}**.")
             return None
 
-    # Начисление монет за сообщение
     coins_earned = record_message(chat_id, user_id)
 
-    # Обновление квестов
     if coins_earned > 0:
         update_quest_progress(chat_id, user_id, "msg10", 1)
         update_quest_progress(chat_id, user_id, "msg50", 1)
 
-    # Проверка достижений
     new_achs = check_achievements(chat_id, user_id)
     if new_achs and api_send_func:
         for key, ach in new_achs:
             api_send_func(chat_id,
                           f"🏆 **Достижение!**\n\n{ach['icon']} **{ach['name']}**\n_{ach['desc']}_\n\n💰 Награда: **+{ach['reward']}** монет")
 
-    # Авто-повышение ранга
     new_rank = check_and_promote_rank(chat_id, user_id)
     if new_rank and api_send_func:
         api_send_func(chat_id,
@@ -927,7 +919,7 @@ def handle_callback(chat_id, user_id, callback_data):
         return cmd_quest_claim(chat_id, user_id, idx)
     if callback_data.startswith("work_do_"): return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
     if callback_data == "casino_roulette": return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
-    if callback_data == "casino_dice": return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x5!"
+    if callback_data == "casino_dice": return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!"
     if callback_data == "casino_crash": return "🚀 Напиши: `/краш <ставка> <множитель 1.1-10>`\nУспей вывести до краша!"
     if callback_data.startswith("pet_buy_"): return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
     if callback_data.startswith("pet_feed_"): return cmd_pet_feed(chat_id, user_id,
