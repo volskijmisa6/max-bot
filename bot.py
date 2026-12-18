@@ -59,23 +59,37 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
 
 
 def api_delete(chat_id, message_id):
-    """Удаляет сообщение из чата."""
+    """Удаляет сообщение из чата согласно документации MAX API."""
     if not message_id:
         logger.warning("[API DELETE] message_id is None")
         return False
 
-    # MAX API: DELETE /messages/{mid}?chat_id={chat_id}
-    api_url = f"https://platform-api2.max.ru/messages/{message_id}"
-    headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
-    params = {"chat_id": str(chat_id)}
+    # Правильный эндпоинт: DELETE /messages?message_id={message_id}
+    api_url = "https://platform-api2.max.ru/messages"
+    params = {"message_id": str(message_id)}
+    headers = {
+        "Authorization": MAX_API_TOKEN,
+        "Content-Type": "application/json"
+    }
 
     try:
-        logger.info(f"[API DELETE] Попытка удалить сообщение {message_id} из чата {chat_id}")
+        logger.info(f"[API DELETE] Попытка удалить сообщение: {api_url}?message_id={message_id}")
         response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
-        logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:200]}")
-        return response.status_code == 200
+
+        if response.status_code == 200:
+            result = response.json()
+            if result.get("success") is True:
+                logger.info(f"[API DELETE] Сообщение {message_id} успешно удалено")
+                return True
+            else:
+                logger.warning(f"[API DELETE] API вернул success=false: {response.text}")
+                return False
+        else:
+            logger.warning(f"[API DELETE] Ошибка HTTP {response.status_code}: {response.text}")
+            return False
+
     except Exception as e:
-        logger.error(f"[API DELETE] Ошибка: {e}")
+        logger.error(f"[API DELETE] Исключение: {e}")
         return False
 
 
