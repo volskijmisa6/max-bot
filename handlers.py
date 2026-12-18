@@ -789,19 +789,16 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
-    # Проверка мута
+    # ⬇️ ТИХАЯ ПРОВЕРКА МУТА: просто удаляем сообщение и игнорируем пользователя
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
-            # Пытаемся удалить сообщение
             if api_delete_func and message_id:
-                deleted = api_delete_func(chat_id, message_id)
-                logger.info(f"[MUTE] Попытка удалить сообщение {message_id} от {user_id}: {deleted}")
-
-            if api_send_func:
-                api_send_func(chat_id,
-                              f"🚫 **{get_user_name(user)}**, ты в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Твоё сообщение удалено.")
+                api_delete_func(chat_id, message_id)  # Тихо удаляем
+            # Мы НЕ вызываем api_send_func, поэтому в чате ничего не появляется
             return None
+
+    # ... дальше идёт остальной код on_message без изменений ...
 
     coins_earned = record_message(chat_id, user_id)
 
