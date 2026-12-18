@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
-                      cmd_roulette, cmd_dice, cmd_crash, cmd_pet_buy, cmd_transfer_owner)
+                      cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
@@ -59,12 +59,23 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
 
 
 def api_delete(chat_id, message_id):
+    """Удаляет сообщение из чата."""
+    if not message_id:
+        logger.warning("[API DELETE] message_id is None")
+        return False
+
+    # MAX API: DELETE /messages/{mid}?chat_id={chat_id}
     api_url = f"https://platform-api2.max.ru/messages/{message_id}"
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
+    params = {"chat_id": str(chat_id)}
+
     try:
-        response = requests.delete(api_url, params={"chat_id": str(chat_id)}, headers=headers, timeout=10, verify=False)
+        logger.info(f"[API DELETE] Попытка удалить сообщение {message_id} из чата {chat_id}")
+        response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
+        logger.info(f"[API DELETE] Статус: {response.status_code}, Ответ: {response.text[:200]}")
         return response.status_code == 200
-    except:
+    except Exception as e:
+        logger.error(f"[API DELETE] Ошибка: {e}")
         return False
 
 
@@ -101,7 +112,10 @@ def webhook():
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
         username = sender.get("name") or sender.get("username") or "Пользователь"
-        message_id = body.get("mid")
+
+        # ⬇️ КРИТИЧЕСКИ ВАЖНО: Получаем message_id для удаления
+        message_id = body.get("mid") or body.get("message_id")
+        logger.info(f"[MSG] message_id: {message_id}, user: {user_id}, text: {text[:50]}")
 
         if not user_id or not chat_id:
             return jsonify({"ok": True})
@@ -128,7 +142,7 @@ def webhook():
         elif text.startswith("/работа"):
             reply = cmd_work_menu(chat_id, user_id)
 
-        # Казино
+        # Казино (без краша!)
         elif text.startswith("/рулетка "):
             try:
                 bet = int(text.split()[1])
@@ -143,14 +157,6 @@ def webhook():
                 reply = cmd_dice(chat_id, user_id, bet, guess)
             except:
                 reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
-        elif text.startswith("/краш "):
-            try:
-                parts = text.split()
-                bet = int(parts[1])
-                cashout = float(parts[2])
-                reply = cmd_crash(chat_id, user_id, bet, cashout)
-            except:
-                reply = "❌ Формат: `/краш <ставка> <множитель>`"
 
         # Питомцы
         elif text.startswith("/купить_питомца "):
@@ -180,10 +186,12 @@ def webhook():
             if reply_message_id:
                 result = cmd_reply_mute(chat_id, user_id, reply_message_id)
                 if isinstance(result, dict):
-                    if api_delete(chat_id, reply_message_id):
-                        reply = result["text"] + "\n🗑️ Сообщение удалено."
+                    # Пытаемся удалить сообщение нарушителя
+                    deleted = api_delete(chat_id, reply_message_id)
+                    if deleted:
+                        reply = result["text"] + "\n🗑️ Сообщение нарушителя удалено."
                     else:
-                        reply = result["text"]
+                        reply = result["text"] + "\n⚠️ Не удалось удалить сообщение (проверь права бота в чате)."
                 else:
                     reply = result
             else:
@@ -198,7 +206,7 @@ def webhook():
             args = text.split(maxsplit=1)
             reply = cmd_unmute(chat_id, user_id, args[1].strip()) if len(args) > 1 else "❌ Формат: `/размут <ID>`"
 
-        # ⬇️ НОВАЯ КОМАНДА: Передача прав владельца
+        # Передача прав владельца
         elif text.startswith("/передать_владельца"):
             args = text.split(maxsplit=1)
             if len(args) > 1:

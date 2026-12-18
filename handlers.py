@@ -11,7 +11,6 @@ from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
 from datetime import datetime, timedelta
 import logging
 import random
-import math
 
 logger = logging.getLogger(__name__)
 
@@ -287,7 +286,6 @@ def cmd_casino_menu(chat_id, user_id):
     buttons = [
         [{"type": "callback", "text": "🎡 Рулетка (x2/x3)", "payload": "casino_roulette"}],
         [{"type": "callback", "text": "🎲 Кости (x6)", "payload": "casino_dice"}],
-        [{"type": "callback", "text": "🚀 Краш (до x10)", "payload": "casino_crash"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
     return {"text": text, "buttons": buttons}
@@ -342,33 +340,6 @@ def cmd_dice(chat_id, user_id, bet, guess):
         return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})"
     else:
         return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет"
-
-
-def cmd_crash(chat_id, user_id, bet, cashout):
-    user = get_user(chat_id, user_id)
-    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
-    if user["balance"] < bet: return "❌ Недостаточно монет"
-    if cashout < 1.1 or cashout > 10: return "❌ Вывод от 1.1x до 10x"
-
-    spend(chat_id, user_id, bet)
-
-    crash_point = 1 - math.log(1 - random.random() * 0.99) / CASINO["crash_lambda"]
-    crash_point = min(crash_point, 50)
-
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE users SET casino_plays = casino_plays + 1 WHERE chat_id=%s AND user_id=%s",
-                        (str(chat_id), str(user_id)))
-
-    update_quest_progress(chat_id, user_id, "casino1", 1)
-    check_achievements(chat_id, user_id)
-
-    if crash_point >= cashout:
-        winnings = int(bet * cashout)
-        add_balance(chat_id, user_id, winnings)
-        return f"🚀 **Краш**\n\n💥 Краш на: **{crash_point:.2f}x**\n✅ Ты успел вывести на **{cashout:.1f}x**\n💰 Выигрыш: **+{winnings}** монет"
-    else:
-        return f"🚀 **Краш**\n\n💥 Краш на: **{crash_point:.2f}x**\n❌ Ты хотел вывести на **{cashout:.1f}x**\n💸 Проигрыш: **-{bet}** монет"
 
 
 def cmd_pets(chat_id, user_id):
@@ -656,7 +627,6 @@ def cmd_help(chat_id, user_id):
 • `/кто <ник>` — Найти игрока
 • `/рулетка <ставка>` — Казино рулетка
 • `/кости <ставка> <число>` — Казино кости
-• `/краш <ставка> <множитель>` — Казино краш
 • `/купить_питомца <тип> <имя>` — Купить питомца"""
 
     if has_perm(chat_id, user_id, "mute_1h"):
@@ -790,7 +760,6 @@ def cmd_statistics(chat_id, requester_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
-# ⬇️ НОВАЯ ФУНКЦИЯ: Передача прав владельца
 def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
     """Передача прав владельца бота другому участнику."""
     if not is_bot_owner(current_owner_id, chat_id):
@@ -820,14 +789,18 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
+    # Проверка мута
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
+            # Пытаемся удалить сообщение
             if api_delete_func and message_id:
-                api_delete_func(chat_id, message_id)
+                deleted = api_delete_func(chat_id, message_id)
+                logger.info(f"[MUTE] Попытка удалить сообщение {message_id} от {user_id}: {deleted}")
+
             if api_send_func:
                 api_send_func(chat_id,
-                              f"🚫 **{get_user_name(user)}**, ты в муте до **{mute_time.strftime('%H:%M %d.%m')}**.")
+                              f"🚫 **{get_user_name(user)}**, ты в муте до **{mute_time.strftime('%H:%M %d.%m')}**. Твоё сообщение удалено.")
             return None
 
     coins_earned = record_message(chat_id, user_id)
@@ -920,7 +893,6 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("work_do_"): return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
     if callback_data == "casino_roulette": return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
     if callback_data == "casino_dice": return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!"
-    if callback_data == "casino_crash": return "🚀 Напиши: `/краш <ставка> <множитель 1.1-10>`\nУспей вывести до краша!"
     if callback_data.startswith("pet_buy_"): return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
     if callback_data.startswith("pet_feed_"): return cmd_pet_feed(chat_id, user_id,
                                                                   callback_data.replace("pet_feed_", ""))
