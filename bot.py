@@ -33,7 +33,7 @@ init_db()
 logger.info("[INIT] БД готова!")
 
 
-def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
+def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_to_mid=None):
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
     if callback_id:
         api_url = "https://platform-api2.max.ru/answers"
@@ -48,9 +48,14 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None):
             params["user_id"] = str(user_id)
         elif chat_id:
             params["chat_id"] = str(chat_id)
+
         payload = {"text": text}
+        if reply_to_mid:
+            payload["reply_to_message_id"] = str(reply_to_mid)  # ⬅️ Ответ на команду модератора
+
         if buttons:
             payload["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
+
     try:
         response = requests.post(api_url, params=params, json=payload, headers=headers, timeout=10, verify=False)
         logger.info(f"[API] Статус: {response.status_code}")
@@ -197,25 +202,29 @@ def webhook():
         elif text.startswith("/мут"):
             reply_to = body.get("reply_to", {})
             reply_message_id = reply_to.get("mid") if reply_to else None
+            current_message_id = body.get("mid")
 
             if reply_message_id:
-                # Тихий мут через ответ на сообщение
+                # Мут через ответ на сообщение
                 result = cmd_reply_mute(chat_id, user_id, reply_message_id)
                 if isinstance(result, dict):
-                    api_delete(chat_id, reply_message_id)  # Просто удаляем, без уведомлений
-                # reply не присваивается, поэтому бот молчит
-
+                    api_delete(chat_id, reply_message_id)  # Тихо удаляем сообщение нарушителя
+                    # Отвечаем модератору на его команду
+                    api_send(chat_id, result["text"], reply_to_mid=current_message_id)
+                else:
+                    api_send(chat_id, result, reply_to_mid=current_message_id)
             else:
-                # Тихий ручной мут: /мут <ID> <часы>
+                # Ручной мут: /мут <ID> <часы>
                 args = text.split(maxsplit=2)
                 if len(args) >= 3:
-                    cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
+                    reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
                 elif len(args) == 2:
-                    cmd_mute(chat_id, user_id, args[1].strip(), "1")
-                # reply не присваивается, бот молчит
-        elif text.startswith("/размут "):
-            args = text.split(maxsplit=1)
-            reply = cmd_unmute(chat_id, user_id, args[1].strip()) if len(args) > 1 else "❌ Формат: `/размут <ID>`"
+                    reply = cmd_mute(chat_id, user_id, args[1].strip(), "1")
+                else:
+                    reply = "❌ Ответь на сообщение + `/мут` или `/мут <ID> <часы>`"
+
+                if reply:
+                    api_send(chat_id, reply)
 
         # Передача прав владельца
         elif text.startswith("/передать_владельца"):

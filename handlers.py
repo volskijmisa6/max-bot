@@ -688,7 +688,9 @@ def cmd_unmute(chat_id, user_id, target_id):
     if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
     remove_mute(chat_id, target_id)
     target_user = get_user(chat_id, target_id)
-    return f"✅ Мут с **{get_user_name(target_user)}** снят" if target_user else "❌ Не найден"
+    if target_user:
+        return f"✅ **{get_user_name(target_user)}** размучен."
+    return "❌ Пользователь не найден"
 
 
 def cmd_who_is(chat_id, query):
@@ -789,16 +791,22 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
-    # ⬇️ ТИХАЯ ПРОВЕРКА МУТА: просто удаляем сообщение и игнорируем пользователя
+    # ⬇️ ПРОВЕРКА МУТА
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
+            # 1. Всё ещё в муте: ТИХО удаляем сообщение, никаких уведомлений
             if api_delete_func and message_id:
-                api_delete_func(chat_id, message_id)  # Тихо удаляем
-            # Мы НЕ вызываем api_send_func, поэтому в чате ничего не появляется
+                api_delete_func(chat_id, message_id)
             return None
+        else:
+            # 2. Время мута истекло: ТИХО размучиваем и делаем ОДНО уведомление
+            remove_mute(chat_id, user_id)
+            if api_send_func:
+                api_send_func(chat_id, f"✅ **{get_user_name(user)}** размучен (время мута истекло).")
+            # Не делаем return None, чтобы текущее сообщение пользователя обработалось нормально
 
-    # ... дальше идёт остальной код on_message без изменений ...
+    # ... дальше идёт остальной код on_message (начисление монет, квесты, ачивки) без изменений ...
 
     coins_earned = record_message(chat_id, user_id)
 
