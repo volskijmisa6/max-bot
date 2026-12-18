@@ -89,233 +89,270 @@ def api_delete(chat_id, message_id):
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    data = request.get_json(force=True)
-    update_type = data.get("update_type")
+    logger.info("=" * 50)
+    logger.info("[WEBHOOK] === NEW REQUEST RECEIVED ===")
 
-    if update_type == "message_callback":
-        callback = data.get("callback", {})
-        callback_data = callback.get("payload", "")
-        callback_id = callback.get("callback_id")
-        user = callback.get("user", {})
-        user_id = user.get("user_id")
-        message = data.get("message", {})
-        chat_id = message.get("recipient", {}).get("chat_id")
+    try:
+        data = request.get_json(force=True)
+        update_type = data.get("update_type")
+        logger.info(f"[WEBHOOK] update_type: {update_type}")
 
-        if user_id and callback_data and chat_id:
-            reply = handle_callback(chat_id, user_id, callback_data)
-            if reply:
-                if isinstance(reply, dict):
-                    api_send(chat_id, reply["text"], buttons=reply.get("buttons"), callback_id=callback_id)
-                else:
-                    api_send(chat_id, reply, callback_id=callback_id)
-        return jsonify({"ok": True})
+        if update_type == "message_callback":
+            logger.info("[WEBHOOK] Processing message_callback")
+            callback = data.get("callback", {})
+            callback_data = callback.get("payload", "")
+            callback_id = callback.get("callback_id")
+            user = callback.get("user", {})
+            user_id = user.get("user_id")
+            message = data.get("message", {})
+            chat_id = message.get("recipient", {}).get("chat_id")
 
-    if update_type in ["message_created", "bot_started"]:
-        message = data.get("message", {})
-        body = message.get("body", {})
-        sender = message.get("sender", {})
-        recipient = message.get("recipient", {})
+            logger.info(f"[WEBHOOK] callback_data: {callback_data}, user_id: {user_id}")
 
-        text = body.get("text", "").strip()
-        chat_id = recipient.get("chat_id")
-        user_id = sender.get("user_id")
-        username = sender.get("name") or sender.get("username") or "Пользователь"
-        current_message_id = body.get("mid") or body.get("message_id")
-
-        if not user_id or not chat_id:
+            if user_id and callback_data and chat_id:
+                reply = handle_callback(chat_id, user_id, callback_data)
+                if reply:
+                    if isinstance(reply, dict):
+                        api_send(chat_id, reply["text"], buttons=reply.get("buttons"), callback_id=callback_id)
+                    else:
+                        api_send(chat_id, reply, callback_id=callback_id)
             return jsonify({"ok": True})
 
-        if current_message_id:
-            save_recent_message(chat_id, current_message_id, user_id)
+        if update_type in ["message_created", "bot_started"]:
+            logger.info("[WEBHOOK] Processing message_created")
+            message = data.get("message", {})
+            body = message.get("body", {})
+            sender = message.get("sender", {})
+            recipient = message.get("recipient", {})
 
-        reply = None
+            text = body.get("text", "").strip()
+            chat_id = recipient.get("chat_id")
+            user_id = sender.get("user_id")
+            username = sender.get("name") or sender.get("username") or "Пользователь"
+            current_message_id = body.get("mid") or body.get("message_id")
 
-        if text.startswith("/старт"):
-            reply = cmd_start(chat_id, user_id, username)
-        elif text.startswith("/профиль"):
-            reply = cmd_profile(chat_id, user_id)
-        elif text.startswith("/магазин"):
-            reply = cmd_shop(chat_id, user_id)
-        elif text.startswith("/помощь") or text.startswith("/help"):
-            reply = cmd_help(chat_id, user_id)
-        elif text.startswith("/квесты"):
-            reply = cmd_quests(chat_id, user_id)
-        elif text.startswith("/топ"):
-            reply = cmd_top(chat_id, user_id)
-        elif text.startswith("/достижения"):
-            reply = cmd_achievements(chat_id, user_id)
-        elif text.startswith("/работа"):
-            reply = cmd_work_menu(chat_id, user_id)
+            logger.info(f"[WEBHOOK] text: {text[:50]}, user_id: {user_id}, chat_id: {chat_id}")
 
-        # Казино
-        elif text.startswith("/рулетка "):
-            try:
-                bet = int(text.split()[1])
-                reply = cmd_roulette(chat_id, user_id, bet)
-            except:
-                reply = "❌ Формат: `/рулетка <ставка>`"
-        elif text.startswith("/кости "):
-            try:
-                parts = text.split()
-                bet = int(parts[1])
-                guess = int(parts[2])
-                reply = cmd_dice(chat_id, user_id, bet, guess)
-            except:
-                reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
+            if not user_id or not chat_id:
+                logger.warning("[WEBHOOK] Missing user_id or chat_id")
+                return jsonify({"ok": True})
 
-        # Питомцы
-        elif text.startswith("/купить_питомца "):
-            try:
-                parts = text.split(maxsplit=2)
-                pet_type = parts[1]
-                pet_name = parts[2] if len(parts) > 2 else None
-                success, msg = buy_pet(chat_id, user_id, pet_type, pet_name)
-                reply = f"{'✅' if success else '❌'} {msg}"
-            except:
-                reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
+            if current_message_id:
+                save_recent_message(chat_id, current_message_id, user_id)
 
-        # Подарки
-        elif text.startswith("/подарок "):
-            try:
-                parts = text.split()
-                target_id = parts[1]
-                amount = int(parts[2])
-                reply = cmd_gift(chat_id, user_id, target_id, amount)
-            except:
-                reply = "❌ Формат: `/подарок <ID> <сумма>`"
+            reply = None
 
-        # ⬇️ МУТЫ (ПРАВИЛЬНАЯ ЛОГИКА: ищем в message.link)
-        elif text.startswith("/мут"):
-            reply_message_id = None
+            if text.startswith("/старт"):
+                logger.info("[WEBHOOK] Command: /старт")
+                reply = cmd_start(chat_id, user_id, username)
+            elif text.startswith("/профиль"):
+                logger.info("[WEBHOOK] Command: /профиль")
+                reply = cmd_profile(chat_id, user_id)
+            elif text.startswith("/магазин"):
+                logger.info("[WEBHOOK] Command: /магазин")
+                reply = cmd_shop(chat_id, user_id)
+            elif text.startswith("/помощь") or text.startswith("/help"):
+                logger.info("[WEBHOOK] Command: /помощь")
+                reply = cmd_help(chat_id, user_id)
+            elif text.startswith("/квесты"):
+                logger.info("[WEBHOOK] Command: /квесты")
+                reply = cmd_quests(chat_id, user_id)
+            elif text.startswith("/топ"):
+                logger.info("[WEBHOOK] Command: /топ")
+                reply = cmd_top(chat_id, user_id)
+            elif text.startswith("/достижения"):
+                logger.info("[WEBHOOK] Command: /достижения")
+                reply = cmd_achievements(chat_id, user_id)
+            elif text.startswith("/работа"):
+                logger.info("[WEBHOOK] Command: /работа")
+                reply = cmd_work_menu(chat_id, user_id)
 
-            # MAX API хранит информацию об ответе в message.link
-            link = message.get("link")
-            if link and link.get("type") == "reply":
-                reply_message_id = link.get("message", {}).get("mid")
-
-            if reply_message_id:
-                # Мут через ответ на сообщение
-                result = cmd_reply_mute(chat_id, user_id, reply_message_id)
-                if isinstance(result, dict):
-                    api_delete(chat_id, reply_message_id)  # Тихо удаляем сообщение нарушителя
-                    # Отвечаем модератору на его команду
-                    api_send(chat_id, result["text"], reply_to_mid=current_message_id)
-                else:
-                    api_send(chat_id, result, reply_to_mid=current_message_id)
-            else:
-                # Ручной мут: /мут <ID> <часы>
-                args = text.split(maxsplit=2)
-                if len(args) >= 3:
-                    reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
-                elif len(args) == 2:
-                    reply = cmd_mute(chat_id, user_id, args[1].strip(), "1")
-                else:
-                    reply = "❌ Ответь на сообщение + `/мут` или `/мут <ID> <часы>`"
-
-                if reply:
-                    api_send(chat_id, reply)
-
-        elif text.startswith("/размут "):
-            args = text.split(maxsplit=1)
-            if len(args) > 1:
-                reply = cmd_unmute(chat_id, user_id, args[1].strip())
-                if reply: api_send(chat_id, reply)
-
-        # Передача прав владельца
-        elif text.startswith("/передать_владельца"):
-            args = text.split(maxsplit=1)
-            if len(args) > 1:
-                new_owner_id = args[1].strip()
-                reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
-                if reply: api_send(chat_id, reply)
-            else:
-                api_send(chat_id, "❌ Формат: `/передать_владельца <ID>`")
-
-        # Команды владельца
-        elif text.startswith("/назначить_владельца"):
-            current_owner = get_bot_owner(chat_id)
-            if current_owner:
-                api_send(chat_id, f"❌ Владелец уже назначен: ID {current_owner}")
-            else:
-                set_bot_owner(chat_id, user_id)
-                api_send(chat_id, "✅ Теперь ты владелец!")
-        elif text.startswith("/выдать "):
-            if not is_bot_owner(user_id, chat_id):
-                api_send(chat_id, "❌ Только владелец!")
-            else:
+            # Казино
+            elif text.startswith("/рулетка "):
+                try:
+                    bet = int(text.split()[1])
+                    reply = cmd_roulette(chat_id, user_id, bet)
+                except:
+                    reply = "❌ Формат: `/рулетка <ставка>`"
+            elif text.startswith("/кости "):
                 try:
                     parts = text.split()
-                    target_id = parts[1]
-                    amount = int(parts[2])
-                    add_balance(chat_id, target_id, amount)
-                    target = get_user(chat_id, target_id)
-                    api_send(chat_id, f"✅ **{target.get('username') or target_id}** получил **{amount}** монет")
+                    bet = int(parts[1])
+                    guess = int(parts[2])
+                    reply = cmd_dice(chat_id, user_id, bet, guess)
                 except:
-                    api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>`")
-        elif text.startswith("/забрать "):
-            if not is_bot_owner(user_id, chat_id):
-                api_send(chat_id, "❌ Только владелец!")
-            else:
-                try:
-                    parts = text.split()
-                    target_id = parts[1]
-                    amount = int(parts[2])
-                    add_balance(chat_id, target_id, -amount)
-                    target = get_user(chat_id, target_id)
-                    api_send(chat_id, f"🚫 У **{target.get('username') or target_id}** изъято **{amount}** монет")
-                except:
-                    api_send(chat_id, "❌ Формат: `/забрать <ID> <сумма>`")
-        elif text.startswith("/назначить "):
-            if not is_bot_owner(user_id, chat_id):
-                api_send(chat_id, "❌ Только владелец!")
-            else:
+                    reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
+
+            # Питомцы
+            elif text.startswith("/купить_питомца "):
                 try:
                     parts = text.split(maxsplit=2)
-                    target_id = parts[1]
-                    rank_name = parts[2]
-                    valid_ranks = [r["name"] for r in RANKS]
-                    if rank_name in valid_ranks:
-                        set_rank(chat_id, target_id, rank_name)
-                        target = get_user(chat_id, target_id)
-                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
-                    else:
-                        api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
+                    pet_type = parts[1]
+                    pet_name = parts[2] if len(parts) > 2 else None
+                    success, msg = buy_pet(chat_id, user_id, pet_type, pet_name)
+                    reply = f"{'✅' if success else '❌'} {msg}"
                 except:
-                    api_send(chat_id, "❌ Формат: `/назначить <ID> <роль>`")
-        elif text.startswith("/статистика"):
-            if not is_bot_owner(user_id, chat_id):
-                api_send(chat_id, "❌ Только владелец!")
-            else:
-                stats = cmd_statistics(chat_id, user_id)
-                if isinstance(stats, dict):
-                    api_send(chat_id, stats["text"], buttons=stats.get("buttons"))
+                    reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
+
+            # Подарки
+            elif text.startswith("/подарок "):
+                try:
+                    parts = text.split()
+                    target_id = parts[1]
+                    amount = int(parts[2])
+                    reply = cmd_gift(chat_id, user_id, target_id, amount)
+                except:
+                    reply = "❌ Формат: `/подарок <ID> <сумма>`"
+
+            # ⬇️ МУТЫ (ПРАВИЛЬНАЯ ЛОГИКА: ищем в message.link)
+            elif text.startswith("/мут"):
+                logger.info("[WEBHOOK] Command: /мут")
+                reply_message_id = None
+
+                # MAX API хранит информацию об ответе в message.link
+                link = message.get("link")
+                if link and link.get("type") == "reply":
+                    reply_message_id = link.get("message", {}).get("mid")
+                    logger.info(f"[WEBHOOK] Found reply_message_id: {reply_message_id}")
+
+                if reply_message_id:
+                    # Мут через ответ на сообщение
+                    result = cmd_reply_mute(chat_id, user_id, reply_message_id)
+                    if isinstance(result, dict):
+                        api_delete(chat_id, reply_message_id)  # Тихо удаляем сообщение нарушителя
+                        # Отвечаем модератору на его команду
+                        api_send(chat_id, result["text"], reply_to_mid=current_message_id)
+                    else:
+                        api_send(chat_id, result, reply_to_mid=current_message_id)
                 else:
-                    api_send(chat_id, stats)
-        elif text.startswith("/кто "):
-            who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
-            api_send(chat_id, who)
+                    # Ручной мут: /мут <ID> <часы>
+                    args = text.split(maxsplit=2)
+                    if len(args) >= 3:
+                        reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
+                    elif len(args) == 2:
+                        reply = cmd_mute(chat_id, user_id, args[1].strip(), "1")
+                    else:
+                        reply = "❌ Ответь на сообщение + `/мут` или `/мут <ID> <часы>`"
 
-        else:
-            on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
-                       api_send_func=api_send, api_delete_func=api_delete)
-            return jsonify({"ok": True})
+                    if reply:
+                        api_send(chat_id, reply)
 
-    elif update_type == "user_added":
-        chat_id = data.get("chat_id")
-        inviter_id = data.get("inviter_id")
-        new_user = data.get("user", {})
-        new_id = new_user.get("user_id")
-        new_username = new_user.get("name") or new_user.get("username")
-        inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
-        inviter_username = inviter.get("username") if inviter else None
+            elif text.startswith("/размут "):
+                args = text.split(maxsplit=1)
+                if len(args) > 1:
+                    reply = cmd_unmute(chat_id, user_id, args[1].strip())
+                    if reply: api_send(chat_id, reply)
 
-        if inviter_id and new_id and chat_id:
-            msg = on_invite(str(chat_id), str(inviter_id), str(new_id),
-                            inviter_username=inviter_username, new_username=new_username,
-                            api_send_func=api_send)
-            if msg:
-                api_send(str(chat_id), msg)
+            # Передача прав владельца
+            elif text.startswith("/передать_владельца"):
+                args = text.split(maxsplit=1)
+                if len(args) > 1:
+                    new_owner_id = args[1].strip()
+                    reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
+                    if reply: api_send(chat_id, reply)
+                else:
+                    api_send(chat_id, "❌ Формат: `/передать_владельца <ID>`")
 
+            # Команды владельца
+            elif text.startswith("/назначить_владельца"):
+                current_owner = get_bot_owner(chat_id)
+                if current_owner:
+                    api_send(chat_id, f"❌ Владелец уже назначен: ID {current_owner}")
+                else:
+                    set_bot_owner(chat_id, user_id)
+                    api_send(chat_id, "✅ Теперь ты владелец!")
+            elif text.startswith("/выдать "):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    try:
+                        parts = text.split()
+                        target_id = parts[1]
+                        amount = int(parts[2])
+                        add_balance(chat_id, target_id, amount)
+                        target = get_user(chat_id, target_id)
+                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** получил **{amount}** монет")
+                    except:
+                        api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>`")
+            elif text.startswith("/забрать "):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    try:
+                        parts = text.split()
+                        target_id = parts[1]
+                        amount = int(parts[2])
+                        add_balance(chat_id, target_id, -amount)
+                        target = get_user(chat_id, target_id)
+                        api_send(chat_id, f"🚫 У **{target.get('username') or target_id}** изъято **{amount}** монет")
+                    except:
+                        api_send(chat_id, "❌ Формат: `/забрать <ID> <сумма>`")
+            elif text.startswith("/назначить "):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    try:
+                        parts = text.split(maxsplit=2)
+                        target_id = parts[1]
+                        rank_name = parts[2]
+                        valid_ranks = [r["name"] for r in RANKS]
+                        if rank_name in valid_ranks:
+                            set_rank(chat_id, target_id, rank_name)
+                            target = get_user(chat_id, target_id)
+                            api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
+                        else:
+                            api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
+                    except:
+                        api_send(chat_id, "❌ Формат: `/назначить <ID> <роль>`")
+            elif text.startswith("/статистика"):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    stats = cmd_statistics(chat_id, user_id)
+                    if isinstance(stats, dict):
+                        api_send(chat_id, stats["text"], buttons=stats.get("buttons"))
+                    else:
+                        api_send(chat_id, stats)
+            elif text.startswith("/кто "):
+                who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
+                api_send(chat_id, who)
+
+            else:
+                logger.info("[WEBHOOK] Regular message, calling on_message")
+                on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
+                           api_send_func=api_send, api_delete_func=api_delete)
+                return jsonify({"ok": True})
+
+        elif update_type == "user_added":
+            logger.info("[WEBHOOK] Processing user_added")
+            chat_id = data.get("chat_id")
+            inviter_id = data.get("inviter_id")
+            new_user = data.get("user", {})
+            new_id = new_user.get("user_id")
+            new_username = new_user.get("name") or new_user.get("username")
+            inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
+            inviter_username = inviter.get("username") if inviter else None
+
+            if inviter_id and new_id and chat_id:
+                msg = on_invite(str(chat_id), str(inviter_id), str(new_id),
+                                inviter_username=inviter_username, new_username=new_username,
+                                api_send_func=api_send)
+                if msg:
+                    api_send(str(chat_id), msg)
+
+        logger.info(f"[WEBHOOK] reply: {reply}")
+        if reply:
+            if isinstance(reply, dict):
+                api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
+            else:
+                api_send(chat_id, reply)
+
+    except Exception as e:
+        logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)
+        return jsonify({"ok": False, "error": str(e)})
+
+    logger.info("[WEBHOOK] === REQUEST COMPLETED ===")
+    logger.info("=" * 50)
     return jsonify({"ok": True})
 
 
