@@ -115,6 +115,15 @@ def webhook():
         sender = message.get("sender", {})
         recipient = message.get("recipient", {})
 
+        # ⬇️ ПОЛНОЕ ЛОГИРОВАНИЕ СТРУКТУРЫ
+        logger.info(f"[DEBUG] === FULL WEBHOOK DATA ===")
+        logger.info(f"[DEBUG] data: {data}")
+        logger.info(f"[DEBUG] message: {message}")
+        logger.info(f"[DEBUG] body: {body}")
+        logger.info(f"[DEBUG] sender: {sender}")
+        logger.info(f"[DEBUG] recipient: {recipient}")
+        logger.info(f"[DEBUG] =========================")
+
         text = body.get("text", "").strip()
         chat_id = recipient.get("chat_id")
         user_id = sender.get("user_id")
@@ -128,6 +137,8 @@ def webhook():
             save_recent_message(chat_id, current_message_id, user_id)
 
         reply = None
+
+        # ... дальше идёт весь остальной код обработки команд (if text.startswith("/старт") и т.д.) ...
 
         if text.startswith("/старт"):
             reply = cmd_start(chat_id, user_id, username)
