@@ -9,7 +9,7 @@ from flask import Flask, request, jsonify
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
-                      cmd_roulette, cmd_dice, cmd_crash, cmd_pet_buy)
+                      cmd_roulette, cmd_dice, cmd_crash, cmd_pet_buy, cmd_transfer_owner)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
@@ -128,6 +128,7 @@ def webhook():
         elif text.startswith("/работа"):
             reply = cmd_work_menu(chat_id, user_id)
 
+        # Казино
         elif text.startswith("/рулетка "):
             try:
                 bet = int(text.split()[1])
@@ -151,6 +152,7 @@ def webhook():
             except:
                 reply = "❌ Формат: `/краш <ставка> <множитель>`"
 
+        # Питомцы
         elif text.startswith("/купить_питомца "):
             try:
                 parts = text.split(maxsplit=2)
@@ -161,6 +163,7 @@ def webhook():
             except:
                 reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
 
+        # Подарки
         elif text.startswith("/подарок "):
             try:
                 parts = text.split()
@@ -170,6 +173,7 @@ def webhook():
             except:
                 reply = "❌ Формат: `/подарок <ID> <сумма>`"
 
+        # Муты
         elif text.startswith("/мут"):
             reply_to = body.get("reply_to", {})
             reply_message_id = reply_to.get("mid") if reply_to else None
@@ -194,6 +198,16 @@ def webhook():
             args = text.split(maxsplit=1)
             reply = cmd_unmute(chat_id, user_id, args[1].strip()) if len(args) > 1 else "❌ Формат: `/размут <ID>`"
 
+        # ⬇️ НОВАЯ КОМАНДА: Передача прав владельца
+        elif text.startswith("/передать_владельца"):
+            args = text.split(maxsplit=1)
+            if len(args) > 1:
+                new_owner_id = args[1].strip()
+                reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
+            else:
+                reply = "❌ Формат: `/передать_владельца <ID>`\n💡 Используй `/кто <ник>`, чтобы узнать ID пользователя."
+
+        # Команды владельца
         elif text.startswith("/назначить_владельца"):
             current_owner = get_bot_owner(chat_id)
             if current_owner:
@@ -249,13 +263,6 @@ def webhook():
                 reply = "❌ Только владелец!"
             else:
                 reply = cmd_statistics(chat_id, user_id)
-        elif text.startswith("/передать_владельца "):
-            args = text.split(maxsplit=1)
-            if len(args) > 1:
-                new_owner_id = args[1].strip()
-                reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
-            else:
-                reply = "❌ Формат: `/передать_владельца <ID>`\n💡 Используй `/кто <ник>`, чтобы узнать ID пользователя."
         elif text.startswith("/кто "):
             reply = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
 
