@@ -728,8 +728,8 @@ def check_achievement_condition(chat_id, user_id, key, user):
     if key == "pet_collector": return len(get_user_pets(chat_id, user_id)) >= 5
     if key == "chest_opener": return (user["chests_opened"] or 0) >= 10
     if key == "gifter": return (user["gifts_sent"] or 0) >= 10
-    if key == "boost_user": return (user.get("boosts_count") or 0) >= 5
-    if key == "lottery_winner": return (user.get("lottery_wins") or 0) >= 1
+    if key == "boost_user": return (user["boosts_count"] or 0) >= 5
+    if key == "lottery_winner": return (user["lottery_wins"] or 0) >= 1
     if key == "decorator":
         return sum(1 for t in ["color", "frame", "title"] if user.get(f"decor_{t}")) >= 3
     if key == "rank_5":

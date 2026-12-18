@@ -5,7 +5,7 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
-                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner)
+                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM)
 from datetime import datetime, timedelta
@@ -647,7 +647,8 @@ def cmd_help(chat_id, user_id):
 • `/выдать <ID> <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` — забрать монеты
 • `/назначить <ID> <роль>` — назначить роль
-• `/статистика` — Статистика чата"""
+• `/статистика` — Статистика чата
+• `/розыгрыш` — Запустить лотерею вручную"""
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
@@ -781,6 +782,24 @@ def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
 👑 Новый владелец: **{new_name}** (ID: `{new_owner_id}`)
 
 Теперь он имеет полный контроль над ботом (выдача монет, назначение ролей, статистика)."""
+
+
+def cmd_draw_lottery(chat_id, user_id):
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец может запускать розыгрыш!"
+
+    winners = draw_lottery(chat_id)
+    if not winners:
+        return "🎟️ Сегодня никто не купил билетов на лотерею."
+
+    text = "🎉 **Результаты лотереи!**\n\n"
+    for i, (winner_id, prize) in enumerate(winners, 1):
+        winner = get_user(chat_id, winner_id)
+        name = get_user_name(winner) if winner else f"ID:{winner_id}"
+        place = ["1-е", "2-е", "3-е"][i - 1]
+        text += f"{place} место: **{name}** — **+{prize}** монет! 🏆\n"
+
+    return text
 
 
 def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):

@@ -10,7 +10,7 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
                       cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner,
-                      cmd_quests, cmd_work_menu)
+                      cmd_quests, cmd_work_menu, cmd_draw_lottery)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
@@ -313,6 +313,9 @@ def webhook():
                         api_send(chat_id, stats["text"], buttons=stats.get("buttons"))
                     else:
                         api_send(chat_id, stats)
+            elif text.startswith("/розыгрыш"):
+                reply = cmd_draw_lottery(chat_id, user_id)
+                if reply: api_send(chat_id, reply)
             elif text.startswith("/кто "):
                 who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
                 api_send(chat_id, who)
