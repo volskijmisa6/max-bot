@@ -347,31 +347,15 @@ def init_daily_quests(chat_id, user_id):
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            # Получаем текущие данные пользователя
-            cur.execute(
-                "SELECT daily_quests, daily_quests_progress, quests_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
-                (str(chat_id), str(user_id)))
+            cur.execute("SELECT quests_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
             row = cur.fetchone()
 
-            # Если сегодня квесты уже выдавались — выходим
+            # Если сегодня квесты уже инициализированы — выходим
             if row and row["quests_reset_date"] == today:
                 return
 
-            current_quests = row["daily_quests"] if row else None
-            current_progress = row["daily_quests_progress"] if row else None
-
-            # Считаем, сколько квестов уже выполнено (статус -1)
-            completed_count = 0
-            if current_progress:
-                completed_count = current_progress.count("-1")
-
-            # Если выполнено 3 или больше квестов — не обновляем список, просто меняем дату
-            if completed_count >= 3:
-                cur.execute("""UPDATE users SET quests_reset_date = %s 
-                    WHERE chat_id=%s AND user_id=%s""", (today, str(chat_id), str(user_id)))
-                return
-
-            # Иначе генерируем новые 3 квеста
+            # Иначе генерируем 3 новых случайных квеста
             new_quests = random.sample(QUEST_POOL, 3)
             quest_ids = ",".join([q["id"] for q in new_quests])
             progress = ",".join(["0"] * 3)

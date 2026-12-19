@@ -188,11 +188,20 @@ def cmd_quests(chat_id, user_id):
     buttons = []
 
     for i, q in enumerate(quests):
-        status = "✅" if q["completed"] else f"({q['progress']}/{q['target']})"
-        text += f"{i + 1}. {q['desc']} {status}\n   💰 Награда: **{q['reward']}** монет\n\n"
+        # Статусы:
+        # progress == -1 -> Награда получена
+        # completed == True -> Можно забрать
+        # иначе -> В процессе
 
-        if q["completed"] and q["progress"] > 0:
+        if q["progress"] == -1:
+            status_line = "🏆 **Награда получена!**"
+        elif q["completed"]:
+            status_line = f"✅ **Выполнено!** ({q['progress']}/{q['target']})"
             buttons.append([{"type": "callback", "text": f"🎁 Забрать #{i + 1}", "payload": f"quest_claim_{i}"}])
+        else:
+            status_line = f"⏳ В процессе: ({q['progress']}/{q['target']})"
+
+        text += f"{i + 1}. {q['desc']}\n   {status_line}\n   💰 Награда: **{q['reward']}** монет\n\n"
 
     buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
