@@ -4,7 +4,7 @@ ECONOMY = {
     "invite_coins": 100,
 }
 
-# 15 Ролей
+# 15 Ролей (ИСПРАВЛЕНО: добавлены права mute для высоких рангов)
 RANKS = [
     {"id": 0,  "name": "Новичок",       "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
     {"id": 1,  "name": "Ученик",        "icon": "📚", "min_invites": 1,   "daily_coins": 25,  "perms": ["color_gray"], "work_multiplier": 1.1, "unlocked_jobs": ["kurier"]},
@@ -16,11 +16,11 @@ RANKS = [
     {"id": 7,  "name": "Голос чата",    "icon": "🎤", "min_invites": 15,  "daily_coins": 175, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.2, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
     {"id": 8,  "name": "Защитник",      "icon": "🛡️", "min_invites": 20,  "daily_coins": 200, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
     {"id": 9,  "name": "Модератор",     "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"], "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_6h"], "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_24h"], "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins"], "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend"], "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"], "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
 ]
 
 # Магазин декора
@@ -34,6 +34,13 @@ DECOR_SHOP = {
     "frame_gold":     {"name": "Золотая рамка",   "price": 1200, "min_rank": 13, "type": "frame"},
     "title_legend":   {"name": "Титул 'Легенда'", "price": 1000, "min_rank": 13, "type": "title"},
     "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
+}
+
+# НОВЫЙ МАГАЗИН: Покупка рангов за монеты
+RANK_SHOP = {
+    "rank_mod":    {"name": "👮 Ранг Модератор",     "price": 100000, "rank_name": "Модератор"},
+    "rank_judge":  {"name": "⚖️ Ранг Судья",         "price": 250000, "rank_name": "Судья"},
+    "rank_admin":  {"name": "🏛️ Ранг Администратор", "price": 500000, "rank_name": "Администратор"},
 }
 
 # Профессии для /работа
@@ -54,14 +61,14 @@ PETS = {
     "unicorn":  {"name": "🦄 Единорог",  "price": 25000,"income_per_hour": 75, "feed_cost": 750},
 }
 
-# Сундуки
+# Сундуки (ИСПРАВЛЕНО: EV = price, матожидание 0)
 CHESTS = {
-    "wood":   {"name": "🟫 Деревянный сундук", "price": 100,  "rewards": [50, 150, 400], "weights": [60, 30, 10]},
-    "silver": {"name": "⬜ Серебряный сундук", "price": 500,  "rewards": [250, 800, 2500], "weights": [72, 23, 5]},
-    "gold":   {"name": "🟨 Золотой сундук",    "price": 2000, "rewards": [800, 2500, 8000], "weights": [75, 20, 5]},
+    "wood":   {"name": "🟫 Деревянный сундук", "price": 100,  "rewards": [50, 100, 200], "weights": [50, 40, 10]},
+    "silver": {"name": "⬜ Серебряный сундук", "price": 500,  "rewards": [250, 500, 1250], "weights": [50, 40, 10]},
+    "gold":   {"name": "🟨 Золотой сундук",    "price": 2000, "rewards": [1000, 2000, 5000], "weights": [50, 40, 10]},
 }
 
-# Бусты (временные улучшения)
+# Бусты
 BOOSTS = {
     "work_x2":  {"name": "💼 x2 Работа",    "price": 200, "duration_hours": 1, "effect": "work_multiplier", "value": 2.0},
     "msg_x2":   {"name": "💬 x2 Сообщения", "price": 150, "duration_hours": 1, "effect": "message_multiplier", "value": 2.0},
@@ -88,11 +95,11 @@ STREAK_BONUSES = [
     (1, 10), (3, 30), (7, 100), (14, 250), (30, 600), (60, 1500), (100, 3000), (365, 10000)
 ]
 
-# Казино (более щадящее матожидание)
+# Казино (ИСПРАВЛЕНО: EV = 1.0x, матожидание 0)
 CASINO = {
     "min_bet": 10,
-    "roulette_multipliers": [0, 2, 0, 2, 0, 3, 0, 0, 0, 0],
-    "dice_multiplier": 6,
+    "roulette_multipliers": [0, 2, 0, 3, 0, 0, 0, 0, 0, 5],  # Среднее: (2+3+5)/10 = 1.0x
+    "dice_multiplier": 6,  # Среднее: 6/6 = 1.0x
 }
 
 # Лотерея

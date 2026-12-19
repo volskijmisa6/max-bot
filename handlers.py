@@ -121,7 +121,24 @@ def cmd_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
     rank_id = get_rank_data(user["rank"])["id"]
 
-    text = f"""🛍 **Магазин декора**
+    text = f"""🛍 **Магазин**
+💰 Баланс: **{user['balance']}** монет
+
+Выбери категорию:"""
+
+    buttons = [
+        [{"type": "callback", "text": "🎨 Декор", "payload": "decor_shop"}],
+        [{"type": "callback", "text": "🏆 Ранги", "payload": "rank_shop"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
+    ]
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_decor_shop(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    rank_id = get_rank_data(user["rank"])["id"]
+
+    text = f"""🎨 **Магазин декора**
 💰 Баланс: **{user['balance']}** монет"""
 
     buttons = []
@@ -134,7 +151,7 @@ def cmd_shop(chat_id, user_id):
         else:
             status = f"💎 {item['price']}"
         buttons.append([{"type": "callback", "text": f"{item['name']} — {status}", "payload": f"decor_info_{item_id}"}])
-    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "shop"}])
     return {"text": text, "buttons": buttons}
 
 
@@ -911,7 +928,10 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
 
 
 def handle_callback(chat_id, user_id, callback_data):
+    # Основные разделы
     if callback_data == "shop": return cmd_shop(chat_id, user_id)
+    if callback_data == "decor_shop": return cmd_decor_shop(chat_id, user_id)
+    if callback_data == "rank_shop": return cmd_rank_shop(chat_id, user_id)
     if callback_data == "profile": return cmd_profile(chat_id, user_id)
     if callback_data == "help": return cmd_help(chat_id, user_id)
     if callback_data == "quests": return cmd_quests(chat_id, user_id)
@@ -925,26 +945,122 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
     if callback_data == "work_locked": return "❌ Эта профессия заблокирована. Повысь ранг!"
 
+    # Возврат в главное меню
     if callback_data == "back_to_start":
         user = get_user(chat_id, user_id)
         return cmd_start(chat_id, user_id, user.get("username"))
 
-    if callback_data.startswith("decor_info_"): return cmd_decor_info(chat_id, user_id,
-                                                                      callback_data.replace("decor_info_", ""))
-    if callback_data.startswith("buy_decor_"): return cmd_buy_decor(chat_id, user_id,
-                                                                    callback_data.replace("buy_decor_", ""))
+    # Декор
+    if callback_data.startswith("decor_info_"):
+        return cmd_decor_info(chat_id, user_id, callback_data.replace("decor_info_", ""))
+    if callback_data.startswith("buy_decor_"):
+        return cmd_buy_decor(chat_id, user_id, callback_data.replace("buy_decor_", ""))
+
+    # Квесты
     if callback_data.startswith("quest_claim_"):
         idx = int(callback_data.replace("quest_claim_", ""))
         return cmd_quest_claim(chat_id, user_id, idx)
-    if callback_data.startswith("work_do_"): return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
-    if callback_data == "casino_roulette": return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
-    if callback_data == "casino_dice": return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!"
-    if callback_data.startswith("pet_buy_"): return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
-    if callback_data.startswith("pet_feed_"): return cmd_pet_feed(chat_id, user_id,
-                                                                  callback_data.replace("pet_feed_", ""))
-    if callback_data.startswith("chest_open_"): return cmd_chest_open(chat_id, user_id,
-                                                                      callback_data.replace("chest_open_", ""))
-    if callback_data.startswith("boost_buy_"): return cmd_boost_buy(chat_id, user_id,
-                                                                    callback_data.replace("boost_buy_", ""))
+
+    # Работа
+    if callback_data.startswith("work_do_"):
+        return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
+
+    # Казино (подсказки по командам)
+    if callback_data == "casino_roulette":
+        return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
+    if callback_data == "casino_dice":
+        return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!"
+
+    # Питомцы
+    if callback_data.startswith("pet_buy_"):
+        return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
+    if callback_data.startswith("pet_feed_"):
+        return cmd_pet_feed(chat_id, user_id, callback_data.replace("pet_feed_", ""))
+
+    # Сундуки
+    if callback_data.startswith("chest_open_"):
+        return cmd_chest_open(chat_id, user_id, callback_data.replace("chest_open_", ""))
+
+    # Бусты
+    if callback_data.startswith("boost_buy_"):
+        return cmd_boost_buy(chat_id, user_id, callback_data.replace("boost_buy_", ""))
+
+    # ⬇️ НОВЫЕ: Магазин рангов
+    if callback_data.startswith("rank_info_"):
+        return cmd_rank_info(chat_id, user_id, callback_data.replace("rank_info_", ""))
+    if callback_data.startswith("buy_rank_"):
+        return cmd_buy_rank(chat_id, user_id, callback_data.replace("buy_rank_", ""))
 
     return "❓ Неизвестная команда"
+
+
+def cmd_rank_shop(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+
+    text = f"""🏆 **Магазин рангов**
+💰 Баланс: **{user['balance']}** монет
+
+Купи ранг за монеты и получи все его привилегии!"""
+
+    buttons = []
+    for rank_id, rank in RANK_SHOP.items():
+        current_rank = get_rank_data(user["rank"])
+        target_rank = get_rank_data(rank["rank_name"])
+
+        if current_rank["id"] >= target_rank["id"]:
+            status = "✅ Уже есть"
+        elif user["balance"] < rank["price"]:
+            status = f"💎 {rank['price']} (не хватает)"
+        else:
+            status = f"💎 {rank['price']}"
+
+        buttons.append([{"type": "callback", "text": f"{rank['name']} — {status}", "payload": f"rank_info_{rank_id}"}])
+
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_rank_info(chat_id, user_id, rank_id):
+    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    rank = RANK_SHOP[rank_id]
+    user = get_user(chat_id, user_id)
+    current_rank = get_rank_data(user["rank"])
+    target_rank = get_rank_data(rank["rank_name"])
+
+    text = f"""🏆 **{rank['name']}**
+💰 Цена: **{rank['price']}** монет
+
+💰 Твой баланс: **{user['balance']}** монет
+{current_rank['icon']} Твой ранг: **{user['rank']}**"""
+
+    buttons = []
+    if current_rank["id"] >= target_rank["id"]:
+        text += "\n\n✅ У тебя уже есть этот ранг или выше!"
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+    elif user["balance"] < rank["price"]:
+        text += f"\n\n❌ Недостаточно монет (нужно ещё {rank['price'] - user['balance']})"
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+    else:
+        buttons.append([{"type": "callback", "text": f"✅ Купить за {rank['price']}", "payload": f"buy_rank_{rank_id}"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_buy_rank(chat_id, user_id, rank_id):
+    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    rank = RANK_SHOP[rank_id]
+    user = get_user(chat_id, user_id)
+    current_rank = get_rank_data(user["rank"])
+    target_rank = get_rank_data(rank["rank_name"])
+
+    if current_rank["id"] >= target_rank["id"]:
+        return "❌ У тебя уже есть этот ранг или выше!"
+
+    if user["balance"] < rank["price"]:
+        return f"❌ Недостаточно монет! Нужно ещё {rank['price'] - user['balance']}"
+
+    if spend(chat_id, user_id, rank["price"]):
+        set_rank(chat_id, user_id, rank["rank_name"])
+        return f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!"
+    return "❌ Ошибка покупки"

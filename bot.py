@@ -12,7 +12,8 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
                       cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner,
-                      cmd_quests, cmd_work_menu, cmd_draw_lottery)
+                      cmd_quests, cmd_work_menu, cmd_draw_lottery,
+                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank, cmd_decor_shop)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
