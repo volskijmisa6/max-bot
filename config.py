@@ -38,11 +38,11 @@ DECOR_SHOP = {
 
 # Профессии для /работа
 JOBS = {
-    "kurier":     {"name": "📦 Курьер",       "base_pay": 30,  "cooldown_hours": 4, "min_rank": 0},
-    "tutor":      {"name": "📚 Репетитор",    "base_pay": 60,  "cooldown_hours": 4, "min_rank": 2},
-    "programmer": {"name": "💻 Программист",  "base_pay": 100, "cooldown_hours": 4, "min_rank": 4},
-    "streamer":   {"name": "🎥 Стример",      "base_pay": 150, "cooldown_hours": 6, "min_rank": 6},
-    "business":   {"name": "💼 Бизнесмен",    "base_pay": 250, "cooldown_hours": 8, "min_rank": 9},
+    "kurier":     {"name": "📦 Курьер",       "base_pay": 30,  "cooldown_hours": 1, "min_rank": 0},
+    "tutor":      {"name": "📚 Репетитор",    "base_pay": 60,  "cooldown_hours": 1, "min_rank": 2},
+    "programmer": {"name": "💻 Программист",  "base_pay": 100, "cooldown_hours": 1, "min_rank": 4},
+    "streamer":   {"name": "🎥 Стример",      "base_pay": 150, "cooldown_hours": 1, "min_rank": 6},
+    "business":   {"name": "💼 Бизнесмен",    "base_pay": 250, "cooldown_hours": 1, "min_rank": 9},
 }
 
 # Питомцы

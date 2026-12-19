@@ -245,17 +245,30 @@ def cmd_work_do(chat_id, user_id, job_id):
     rank_data = get_rank_data(user["rank"])
     rank_id = rank_data["id"]
 
+    # Проверка ранга
     if rank_id < job["min_rank"]:
         required_rank = RANKS[job["min_rank"]]["name"]
         return f"❌ Профессия **{job['name']}** доступна с ранга **{required_rank}**"
 
+    # Проверка времени (1 час)
+    now = datetime.now()
+    can_work = True
+
     if user.get("last_work_at"):
         last_work = parse_datetime(user["last_work_at"])
-        cooldown_until = last_work + timedelta(hours=job["cooldown_hours"])
-        if datetime.now() < cooldown_until:
-            hours_left = int((cooldown_until - datetime.now()).total_seconds() / 3600) + 1
-            return f"⏳ Отдыхай! Сможешь работать через **{hours_left}ч**"
+        time_diff = (now - last_work).total_seconds()
 
+        # Если прошло меньше 3600 секунд (1 часа)
+        if time_diff < 3600:
+            can_work = False
+
+    if not can_work:
+        # ⬇️ СООБЩЕНИЕ "НЕ УДАЛОСЬ"
+        return f"""❌ **Не удалось поработать**
+
+Вы уже работали недавно. Следующая смена будет доступна через час."""
+
+    # ⬇️ ЕСЛИ УДАЛОСЬ ПОРАБОТАТЬ
     multiplier = rank_data["work_multiplier"]
     if has_active_boost(chat_id, user_id, "work_x2"):
         multiplier *= 2
@@ -274,14 +287,18 @@ def cmd_work_do(chat_id, user_id, job_id):
     update_quest_progress(chat_id, user_id, "work1", 1)
     check_achievements(chat_id, user_id)
 
-    text = f"""💼 **{job['name']}**
+    # ⬇️ СООБЩЕНИЕ "УДАЛОСЬ"
+    text = f"""✅ **Удалось поработать!**
 
+💼 Профессия: **{job['name']}**
 💰 Заработано: **{pay}** монет"""
+
     if bonus > 0:
         text += f"\n🎉 Бонус: **+{bonus}** монет!"
     if has_active_boost(chat_id, user_id, "work_x2"):
         text += f"\n⚡ Буст x2 активен!"
-    text += f"\n\n⏳ Следующая смена через **{job['cooldown_hours']}ч**"
+
+    text += f"\n\n⏳ Следующая смена через **1 час**"
 
     return text
 
