@@ -7,7 +7,7 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
-                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM)
+                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -117,9 +117,9 @@ def cmd_profile(chat_id, user_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
+# ⬇️ ГЛАВНОЕ МЕНЮ МАГАЗИНА (с двумя кнопками: Декор и Ранги)
 def cmd_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
-    rank_id = get_rank_data(user["rank"])["id"]
 
     text = f"""🛍 **Магазин**
 💰 Баланс: **{user['balance']}** монет
@@ -134,6 +134,7 @@ def cmd_shop(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
+# ⬇️ МАГАЗИН ДЕКОРА
 def cmd_decor_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
     rank_id = get_rank_data(user["rank"])["id"]
@@ -155,6 +156,82 @@ def cmd_decor_shop(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
+# ⬇️ МАГАЗИН РАНГОВ
+def cmd_rank_shop(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+
+    text = f"""🏆 **Магазин рангов**
+💰 Баланс: **{user['balance']}** монет
+
+Купи ранг за монеты и получи все его привилегии!"""
+
+    buttons = []
+    for rank_id, rank in RANK_SHOP.items():
+        current_rank = get_rank_data(user["rank"])
+        target_rank = get_rank_data(rank["rank_name"])
+
+        if current_rank["id"] >= target_rank["id"]:
+            status = "✅ Уже есть"
+        elif user["balance"] < rank["price"]:
+            status = f"💎 {rank['price']} (не хватает)"
+        else:
+            status = f"💎 {rank['price']}"
+
+        buttons.append([{"type": "callback", "text": f"{rank['name']} — {status}", "payload": f"rank_info_{rank_id}"}])
+
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "shop"}])
+    return {"text": text, "buttons": buttons}
+
+
+# ⬇️ ИНФО О РАНГЕ
+def cmd_rank_info(chat_id, user_id, rank_id):
+    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    rank = RANK_SHOP[rank_id]
+    user = get_user(chat_id, user_id)
+    current_rank = get_rank_data(user["rank"])
+    target_rank = get_rank_data(rank["rank_name"])
+
+    text = f"""🏆 **{rank['name']}**
+💰 Цена: **{rank['price']}** монет
+
+💰 Твой баланс: **{user['balance']}** монет
+{current_rank['icon']} Твой ранг: **{user['rank']}**"""
+
+    buttons = []
+    if current_rank["id"] >= target_rank["id"]:
+        text += "\n\n✅ У тебя уже есть этот ранг или выше!"
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+    elif user["balance"] < rank["price"]:
+        text += f"\n\n❌ Недостаточно монет (нужно ещё {rank['price'] - user['balance']})"
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+    else:
+        buttons.append([{"type": "callback", "text": f"✅ Купить за {rank['price']}", "payload": f"buy_rank_{rank_id}"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+
+    return {"text": text, "buttons": buttons}
+
+
+# ⬇️ ПОКУПКА РАНГА
+def cmd_buy_rank(chat_id, user_id, rank_id):
+    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    rank = RANK_SHOP[rank_id]
+    user = get_user(chat_id, user_id)
+    current_rank = get_rank_data(user["rank"])
+    target_rank = get_rank_data(rank["rank_name"])
+
+    if current_rank["id"] >= target_rank["id"]:
+        return "❌ У тебя уже есть этот ранг или выше!"
+
+    if user["balance"] < rank["price"]:
+        return f"❌ Недостаточно монет! Нужно ещё {rank['price'] - user['balance']}"
+
+    if spend(chat_id, user_id, rank["price"]):
+        set_rank(chat_id, user_id, rank["rank_name"])
+        check_achievements(chat_id, user_id)
+        return f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!"
+    return "❌ Ошибка покупки"
+
+
 def cmd_decor_info(chat_id, user_id, item_id):
     if item_id not in DECOR_SHOP: return "❌ Не найдено"
     item = DECOR_SHOP[item_id]
@@ -169,17 +246,17 @@ def cmd_decor_info(chat_id, user_id, item_id):
     buttons = []
     if owned:
         text += "\n✅ Уже куплено!"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
     elif rank_id < item["min_rank"]:
         text += f"\n❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
     elif user["balance"] < item["price"]:
         text += f"\n❌ Не хватает {item['price'] - user['balance']} монет"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
     else:
         buttons.append(
             [{"type": "callback", "text": f"✅ Купить за {item['price']}", "payload": f"buy_decor_{item_id}"}])
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
     return {"text": text, "buttons": buttons}
 
 
@@ -205,11 +282,6 @@ def cmd_quests(chat_id, user_id):
     buttons = []
 
     for i, q in enumerate(quests):
-        # Статусы:
-        # progress == -1 -> Награда получена
-        # completed == True -> Можно забрать
-        # иначе -> В процессе
-
         if q["progress"] == -1:
             status_line = "🏆 **Награда получена!**"
         elif q["completed"]:
@@ -262,30 +334,24 @@ def cmd_work_do(chat_id, user_id, job_id):
     rank_data = get_rank_data(user["rank"])
     rank_id = rank_data["id"]
 
-    # Проверка ранга
     if rank_id < job["min_rank"]:
         required_rank = RANKS[job["min_rank"]]["name"]
         return f"❌ Профессия **{job['name']}** доступна с ранга **{required_rank}**"
 
-    # Проверка времени (1 час)
     now = datetime.now()
     can_work = True
 
     if user.get("last_work_at"):
         last_work = parse_datetime(user["last_work_at"])
         time_diff = (now - last_work).total_seconds()
-
-        # Если прошло меньше 3600 секунд (1 часа)
         if time_diff < 3600:
             can_work = False
 
     if not can_work:
-        # ⬇️ СООБЩЕНИЕ "НЕ УДАЛОСЬ"
         return f"""❌ **Не удалось поработать**
 
 Вы уже работали недавно. Следующая смена будет доступна через час."""
 
-    # ⬇️ ЕСЛИ УДАЛОСЬ ПОРАБОТАТЬ
     multiplier = rank_data["work_multiplier"]
     if has_active_boost(chat_id, user_id, "work_x2"):
         multiplier *= 2
@@ -304,7 +370,6 @@ def cmd_work_do(chat_id, user_id, job_id):
     update_quest_progress(chat_id, user_id, "work1", 1)
     check_achievements(chat_id, user_id)
 
-    # ⬇️ СООБЩЕНИЕ "УДАЛОСЬ"
     text = f"""✅ **Удалось поработать!**
 
 💼 Профессия: **{job['name']}**
@@ -327,7 +392,7 @@ def cmd_casino_menu(chat_id, user_id):
 
 🎮 Выбери игру:"""
     buttons = [
-        [{"type": "callback", "text": "🎡 Рулетка (x2/x3)", "payload": "casino_roulette"}],
+        [{"type": "callback", "text": "🎡 Рулетка (x2/x3/x5)", "payload": "casino_roulette"}],
         [{"type": "callback", "text": "🎲 Кости (x6)", "payload": "casino_dice"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
@@ -659,6 +724,7 @@ def cmd_help(chat_id, user_id):
 • 🔥 Серия входов: бонусы до 10000 монет
 • ⚡ Бусты: временные улучшения
 • 🎟️ Лотерея: ежедневный розыгрыш
+• 🏆 Магазин рангов: купи ранг за монеты!
 
 🎮 **Команды:**
 • `/старт` — Главное меню
@@ -852,16 +918,13 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = get_user(chat_id, user_id)
     if not user: return None
 
-    # ⬇️ ПРОВЕРКА МУТА (Тихая)
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
-            # Всё ещё в муте: ТИХО удаляем сообщение, никаких уведомлений
             if api_delete_func and message_id:
                 api_delete_func(chat_id, message_id)
             return None
         else:
-            # Время мута истекло: ТИХО размучиваем и делаем ОДНО уведомление
             remove_mute(chat_id, user_id)
             if api_send_func:
                 api_send_func(chat_id, f"✅ **{get_user_name(user)}** размучен (время мута истекло).")
@@ -927,6 +990,7 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
     return response_text
 
 
+# ⬇️ ОБНОВЛЁННЫЙ handle_callback
 def handle_callback(chat_id, user_id, callback_data):
     # Основные разделы
     if callback_data == "shop": return cmd_shop(chat_id, user_id)
@@ -965,7 +1029,7 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("work_do_"):
         return cmd_work_do(chat_id, user_id, callback_data.replace("work_do_", ""))
 
-    # Казино (подсказки по командам)
+    # Казино
     if callback_data == "casino_roulette":
         return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
     if callback_data == "casino_dice":
@@ -992,75 +1056,3 @@ def handle_callback(chat_id, user_id, callback_data):
         return cmd_buy_rank(chat_id, user_id, callback_data.replace("buy_rank_", ""))
 
     return "❓ Неизвестная команда"
-
-
-def cmd_rank_shop(chat_id, user_id):
-    user = get_user(chat_id, user_id)
-
-    text = f"""🏆 **Магазин рангов**
-💰 Баланс: **{user['balance']}** монет
-
-Купи ранг за монеты и получи все его привилегии!"""
-
-    buttons = []
-    for rank_id, rank in RANK_SHOP.items():
-        current_rank = get_rank_data(user["rank"])
-        target_rank = get_rank_data(rank["rank_name"])
-
-        if current_rank["id"] >= target_rank["id"]:
-            status = "✅ Уже есть"
-        elif user["balance"] < rank["price"]:
-            status = f"💎 {rank['price']} (не хватает)"
-        else:
-            status = f"💎 {rank['price']}"
-
-        buttons.append([{"type": "callback", "text": f"{rank['name']} — {status}", "payload": f"rank_info_{rank_id}"}])
-
-    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_rank_info(chat_id, user_id, rank_id):
-    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
-    rank = RANK_SHOP[rank_id]
-    user = get_user(chat_id, user_id)
-    current_rank = get_rank_data(user["rank"])
-    target_rank = get_rank_data(rank["rank_name"])
-
-    text = f"""🏆 **{rank['name']}**
-💰 Цена: **{rank['price']}** монет
-
-💰 Твой баланс: **{user['balance']}** монет
-{current_rank['icon']} Твой ранг: **{user['rank']}**"""
-
-    buttons = []
-    if current_rank["id"] >= target_rank["id"]:
-        text += "\n\n✅ У тебя уже есть этот ранг или выше!"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
-    elif user["balance"] < rank["price"]:
-        text += f"\n\n❌ Недостаточно монет (нужно ещё {rank['price'] - user['balance']})"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
-    else:
-        buttons.append([{"type": "callback", "text": f"✅ Купить за {rank['price']}", "payload": f"buy_rank_{rank_id}"}])
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
-
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_buy_rank(chat_id, user_id, rank_id):
-    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
-    rank = RANK_SHOP[rank_id]
-    user = get_user(chat_id, user_id)
-    current_rank = get_rank_data(user["rank"])
-    target_rank = get_rank_data(rank["rank_name"])
-
-    if current_rank["id"] >= target_rank["id"]:
-        return "❌ У тебя уже есть этот ранг или выше!"
-
-    if user["balance"] < rank["price"]:
-        return f"❌ Недостаточно монет! Нужно ещё {rank['price'] - user['balance']}"
-
-    if spend(chat_id, user_id, rank["price"]):
-        set_rank(chat_id, user_id, rank["rank_name"])
-        return f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!"
-    return "❌ Ошибка покупки"
