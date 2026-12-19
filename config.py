@@ -4,26 +4,26 @@ ECONOMY = {
     "invite_coins": 100,
 }
 
-# 15 Ролей (ИСПРАВЛЕНО: добавлены права mute для высоких рангов)
+# 15 Ролей (НОВЫЕ НАЗВАНИЯ)
 RANKS = [
-    {"id": 0,  "name": "Новичок",       "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
-    {"id": 1,  "name": "Ученик",        "icon": "📚", "min_invites": 1,   "daily_coins": 25,  "perms": ["color_gray"], "work_multiplier": 1.1, "unlocked_jobs": ["kurier"]},
-    {"id": 2,  "name": "Школьник",      "icon": "🎒", "min_invites": 2,   "daily_coins": 50,  "perms": ["color_gray", "frame_basic"], "work_multiplier": 1.2, "unlocked_jobs": ["kurier", "tutor"]},
-    {"id": 3,  "name": "Отличник",      "icon": "📝", "min_invites": 3,   "daily_coins": 75,  "perms": ["color_blue", "play_games"], "work_multiplier": 1.3, "unlocked_jobs": ["kurier", "tutor"]},
-    {"id": 4,  "name": "Староста",      "icon": "🏫", "min_invites": 5,   "daily_coins": 100, "perms": ["color_green", "create_poll"], "work_multiplier": 1.5, "unlocked_jobs": ["kurier", "tutor", "programmer"]},
-    {"id": 5,  "name": "Выпускник",     "icon": "🎓", "min_invites": 7,   "daily_coins": 125, "perms": ["color_green", "custom_status"], "work_multiplier": 1.7, "unlocked_jobs": ["kurier", "tutor", "programmer"]},
-    {"id": 6,  "name": "Активист",      "icon": "🎪", "min_invites": 10,  "daily_coins": 150, "perms": ["color_purple", "create_event"], "work_multiplier": 2.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
-    {"id": 7,  "name": "Голос чата",    "icon": "🎤", "min_invites": 15,  "daily_coins": 175, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.2, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
-    {"id": 8,  "name": "Защитник",      "icon": "🛡️", "min_invites": 20,  "daily_coins": 200, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
-    {"id": 9,  "name": "Модератор",     "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"], "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 10, "name": "Судья",         "icon": "⚖️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"], "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 11, "name": "Администратор", "icon": "🏛️", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 12, "name": "Владелец",      "icon": "👑", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 13, "name": "Легенда",       "icon": "🌟", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 14, "name": "Бог чата",      "icon": "👽", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 0,  "name": "Новичок",              "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
+    {"id": 1,  "name": "Ученик",               "icon": "📚", "min_invites": 1,   "daily_coins": 25,  "perms": ["color_gray"], "work_multiplier": 1.1, "unlocked_jobs": ["kurier"]},
+    {"id": 2,  "name": "Стажер",               "icon": "🎓", "min_invites": 2,   "daily_coins": 50,  "perms": ["color_gray", "frame_basic"], "work_multiplier": 1.2, "unlocked_jobs": ["kurier", "tutor"]},
+    {"id": 3,  "name": "Помощник",             "icon": "🤝", "min_invites": 3,   "daily_coins": 75,  "perms": ["color_blue", "play_games"], "work_multiplier": 1.3, "unlocked_jobs": ["kurier", "tutor"]},
+    {"id": 4,  "name": "Специалист",           "icon": "💼", "min_invites": 5,   "daily_coins": 100, "perms": ["color_green", "create_poll"], "work_multiplier": 1.5, "unlocked_jobs": ["kurier", "tutor", "programmer"]},
+    {"id": 5,  "name": "Эксперт",              "icon": "🏆", "min_invites": 7,   "daily_coins": 125, "perms": ["color_green", "custom_status"], "work_multiplier": 1.7, "unlocked_jobs": ["kurier", "tutor", "programmer"]},
+    {"id": 6,  "name": "Мастер",               "icon": "⭐", "min_invites": 10,  "daily_coins": 150, "perms": ["color_purple", "create_event"], "work_multiplier": 2.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
+    {"id": 7,  "name": "Гуру",                 "icon": "🧙", "min_invites": 15,  "daily_coins": 175, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.2, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
+    {"id": 8,  "name": "Легенда",              "icon": "🌟", "min_invites": 20,  "daily_coins": 200, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
+    {"id": 9,  "name": "Модератор",            "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"], "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 10, "name": "Администратор",        "icon": "🏛️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"], "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 11, "name": "Главный администратор","icon": "🏰", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 12, "name": "Ультра администратор", "icon": "⚡", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 13, "name": "Бессмертный",          "icon": "👻", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 14, "name": "БОГ",                  "icon": "👑", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
 ]
 
-# Магазин декора
+# Магазин декора (min_rank по ID — не меняется)
 DECOR_SHOP = {
     "color_blue":     {"name": "Синий ник",       "price": 100,  "min_rank": 3,  "type": "color"},
     "color_green":    {"name": "Зелёный ник",     "price": 200,  "min_rank": 4,  "type": "color"},
@@ -36,11 +36,11 @@ DECOR_SHOP = {
     "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
 }
 
-# НОВЫЙ МАГАЗИН: Покупка рангов за монеты
+# Магазин рангов (ОБНОВЛЕНО)
 RANK_SHOP = {
-    "rank_mod":    {"name": "👮 Ранг Модератор",     "price": 100000, "rank_name": "Модератор"},
-    "rank_judge":  {"name": "⚖️ Ранг Судья",         "price": 250000, "rank_name": "Судья"},
-    "rank_admin":  {"name": "🏛️ Ранг Администратор", "price": 500000, "rank_name": "Администратор"},
+    "rank_mod":      {"name": "👮 Ранг Модератор",             "price": 100000, "rank_name": "Модератор"},
+    "rank_admin":    {"name": "🏛️ Ранг Администратор",         "price": 250000, "rank_name": "Администратор"},
+    "rank_main":     {"name": "🏰 Ранг Главный администратор", "price": 500000, "rank_name": "Главный администратор"},
 }
 
 # Профессии для /работа
@@ -61,7 +61,7 @@ PETS = {
     "unicorn":  {"name": "🦄 Единорог",  "price": 25000,"income_per_hour": 75, "feed_cost": 750},
 }
 
-# Сундуки (ИСПРАВЛЕНО: EV = price, матожидание 0)
+# Сундуки
 CHESTS = {
     "wood":   {"name": "🟫 Деревянный сундук", "price": 100,  "rewards": [50, 100, 200], "weights": [50, 40, 10]},
     "silver": {"name": "⬜ Серебряный сундук", "price": 500,  "rewards": [250, 500, 1250], "weights": [50, 40, 10]},
@@ -95,11 +95,11 @@ STREAK_BONUSES = [
     (1, 10), (3, 30), (7, 100), (14, 250), (30, 600), (60, 1500), (100, 3000), (365, 10000)
 ]
 
-# Казино (ИСПРАВЛЕНО: EV = 1.0x, матожидание 0)
+# Казино (EV = 1.0x)
 CASINO = {
     "min_bet": 10,
-    "roulette_multipliers": [0, 2, 0, 3, 0, 0, 0, 0, 0, 5],  # Среднее: (2+3+5)/10 = 1.0x
-    "dice_multiplier": 6,  # Среднее: 6/6 = 1.0x
+    "roulette_multipliers": [0, 2, 0, 3, 0, 0, 0, 0, 0, 5],
+    "dice_multiplier": 6,
 }
 
 # Лотерея
@@ -123,7 +123,7 @@ AUCTION = {
     ]
 }
 
-# Достижения
+# Достижения (ОБНОВЛЕНЫ под новые названия рангов)
 ACHIEVEMENTS = {
     "first_coin":    {"name": "Первая монета",       "desc": "Заработай первую монету",         "icon": "💰", "reward": 50},
     "rich_1k":       {"name": "Тысячник",            "desc": "Накопи 1000 монет",               "icon": "💎", "reward": 200},
@@ -144,7 +144,7 @@ ACHIEVEMENTS = {
     "chest_opener":  {"name": "Кладоискатель",       "desc": "Открой 10 сундуков",              "icon": "📦", "reward": 300},
     "gifter":        {"name": "Щедрая душа",         "desc": "Сделай 10 подарков",              "icon": "🎁", "reward": 500},
     "decorator":     {"name": "Модник",              "desc": "Купи 3 предмета декора",          "icon": "🎨", "reward": 400},
-    "rank_5":        {"name": "Староста",            "desc": "Достигни ранга Староста",         "icon": "🏅", "reward": 500},
+    "rank_5":        {"name": "Специалист",          "desc": "Достигни ранга Специалист",       "icon": "🏅", "reward": 500},
     "rank_10":       {"name": "Модератор",           "desc": "Достигни ранга Модератор",        "icon": "🏅", "reward": 2000},
     "lottery_winner":{"name": "Счастливчик",         "desc": "Выиграй в лотерею",               "icon": "🎟️", "reward": 1000},
     "boost_user":    {"name": "Ускоритель",          "desc": "Купи 5 бустов",                   "icon": "⚡", "reward": 300},
