@@ -3,6 +3,8 @@ import sys
 import logging
 import requests
 import urllib3
+import time
+import hashlib
 from datetime import datetime
 from flask import Flask, request, jsonify
 
@@ -28,8 +30,9 @@ if not MAX_API_TOKEN:
     except ImportError:
         MAX_API_TOKEN = "INVALID_TOKEN"
 
-# ⬇️ СПИСОК ДЛЯ ЗАЩИТЫ ОТ ДУБЛЕЙ
-processed_messages = set()
+# ⬇️ ЖЕСТКАЯ ЗАЩИТА ОТ ДУБЛЕЙ: Храним хеши последних запросов
+recent_requests = {}
+REQUEST_TIMEOUT = 2  # Игнорировать дубли в течение 2 секунд
 
 app = Flask(__name__)
 logger.info("[INIT] Инициализация БД...")
@@ -68,22 +71,14 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
 
 
 def api_delete(chat_id, message_id):
-    """Удаляет сообщение из чата согласно документации MAX API."""
-    if not message_id:
-        return False
-
+    if not message_id: return False
     api_url = "https://platform-api2.max.ru/messages"
     params = {"message_id": str(message_id)}
-    headers = {
-        "Authorization": MAX_API_TOKEN,
-        "Content-Type": "application/json"
-    }
-
+    headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
     try:
         response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
         if response.status_code == 200:
-            result = response.json()
-            return result.get("success") is True
+            return response.json().get("success") is True
         return False
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
@@ -92,16 +87,39 @@ def api_delete(chat_id, message_id):
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
-    logger.info("=" * 50)
-    logger.info("[WEBHOOK] === NEW REQUEST RECEIVED ===")
-
     try:
         data = request.get_json(force=True)
         update_type = data.get("update_type")
-        logger.info(f"[WEBHOOK] update_type: {update_type}")
+
+        # Создаем уникальный ключ запроса для защиты от дублей
+        # Используем комбинацию типа события, ID пользователя и времени
+        msg_data = data.get("message", {}).get("body", {})
+        sender_id = data.get("message", {}).get("sender", {}).get("user_id")
+        text = msg_data.get("text", "")
+
+        # Ключ: тип_события + ID_юзера + текст + округленное время (чтобы не зависеть от миллисекунд)
+        timestamp_bucket = int(time.time() / 2)  # Группируем по 2 секунды
+        request_key = f"{update_type}:{sender_id}:{text}:{timestamp_bucket}"
+
+        # Проверяем, не обрабатывали ли мы этот запрос недавно
+        if request_key in recent_requests:
+            last_time = recent_requests[request_key]
+            if time.time() - last_time < REQUEST_TIMEOUT:
+                logger.info(f"[DUPLICATE] Ignored duplicate request: {request_key}")
+                return jsonify({"ok": True})
+
+        # Запоминаем время обработки
+        recent_requests[request_key] = time.time()
+
+        # Чистим старые записи, чтобы не забивать память
+        if len(recent_requests) > 500:
+            keys_to_remove = [k for k, v in recent_requests.items() if time.time() - v > 10]
+            for k in keys_to_remove:
+                del recent_requests[k]
+
+        logger.info(f"[WEBHOOK] Processing: {update_type}, User: {sender_id}, Text: {text[:30]}")
 
         if update_type == "message_callback":
-            logger.info("[WEBHOOK] Processing message_callback")
             callback = data.get("callback", {})
             callback_data = callback.get("payload", "")
             callback_id = callback.get("callback_id")
@@ -109,8 +127,6 @@ def webhook():
             user_id = user.get("user_id")
             message = data.get("message", {})
             chat_id = message.get("recipient", {}).get("chat_id")
-
-            logger.info(f"[WEBHOOK] callback_data: {callback_data}, user_id: {user_id}")
 
             if user_id and callback_data and chat_id:
                 reply = handle_callback(chat_id, user_id, callback_data)
@@ -122,25 +138,8 @@ def webhook():
             return jsonify({"ok": True})
 
         if update_type in ["message_created", "bot_started"]:
-            logger.info("[WEBHOOK] Processing message_created")
             message = data.get("message", {})
             body = message.get("body", {})
-
-            # Получаем уникальный ID сообщения
-            msg_id = body.get("mid") or body.get("message_id")
-
-            # ⬇️ ПРОВЕРКА НА ДУБЛЬ
-            if msg_id and msg_id in processed_messages:
-                logger.info(f"[WEBHOOK] Duplicate message ignored: {msg_id}")
-                return jsonify({"ok": True})
-
-            # Если ID есть, добавляем его в список
-            if msg_id:
-                processed_messages.add(msg_id)
-                # Очищаем список, если он стал слишком большим (чтобы не забивать память)
-                if len(processed_messages) > 1000:
-                    processed_messages.clear()
-
             sender = message.get("sender", {})
             recipient = message.get("recipient", {})
 
@@ -148,12 +147,9 @@ def webhook():
             chat_id = recipient.get("chat_id")
             user_id = sender.get("user_id")
             username = sender.get("name") or sender.get("username") or "Пользователь"
-            current_message_id = msg_id
-
-            logger.info(f"[WEBHOOK] text: {text[:50]}, user_id: {user_id}, chat_id: {chat_id}")
+            current_message_id = body.get("mid") or body.get("message_id")
 
             if not user_id or not chat_id:
-                logger.warning("[WEBHOOK] Missing user_id or chat_id")
                 return jsonify({"ok": True})
 
             if current_message_id:
@@ -162,31 +158,22 @@ def webhook():
             reply = None
 
             if text.startswith("/старт"):
-                logger.info("[WEBHOOK] Command: /старт")
                 reply = cmd_start(chat_id, user_id, username)
             elif text.startswith("/профиль"):
-                logger.info("[WEBHOOK] Command: /профиль")
                 reply = cmd_profile(chat_id, user_id)
             elif text.startswith("/магазин"):
-                logger.info("[WEBHOOK] Command: /магазин")
                 reply = cmd_shop(chat_id, user_id)
             elif text.startswith("/помощь") or text.startswith("/help"):
-                logger.info("[WEBHOOK] Command: /помощь")
                 reply = cmd_help(chat_id, user_id)
             elif text.startswith("/квесты"):
-                logger.info("[WEBHOOK] Command: /квесты")
                 reply = cmd_quests(chat_id, user_id)
             elif text.startswith("/топ"):
-                logger.info("[WEBHOOK] Command: /топ")
                 reply = cmd_top(chat_id, user_id)
             elif text.startswith("/достижения"):
-                logger.info("[WEBHOOK] Command: /достижения")
                 reply = cmd_achievements(chat_id, user_id)
             elif text.startswith("/работа"):
-                logger.info("[WEBHOOK] Command: /работа")
                 reply = cmd_work_menu(chat_id, user_id)
 
-            # Казино
             elif text.startswith("/рулетка "):
                 try:
                     bet = int(text.split()[1])
@@ -202,7 +189,6 @@ def webhook():
                 except:
                     reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
 
-            # Питомцы
             elif text.startswith("/купить_питомца "):
                 try:
                     parts = text.split(maxsplit=2)
@@ -213,7 +199,6 @@ def webhook():
                 except:
                     reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
 
-            # Подарки
             elif text.startswith("/подарок "):
                 try:
                     parts = text.split()
@@ -223,28 +208,20 @@ def webhook():
                 except:
                     reply = "❌ Формат: `/подарок <ID> <сумма>`"
 
-            # ⬇️ МУТЫ (ПРАВИЛЬНАЯ ЛОГИКА: ищем в message.link)
             elif text.startswith("/мут"):
-                logger.info("[WEBHOOK] Command: /мут")
                 reply_message_id = None
-
-                # MAX API хранит информацию об ответе в message.link
                 link = message.get("link")
                 if link and link.get("type") == "reply":
                     reply_message_id = link.get("message", {}).get("mid")
-                    logger.info(f"[WEBHOOK] Found reply_message_id: {reply_message_id}")
 
                 if reply_message_id:
-                    # Мут через ответ на сообщение
                     result = cmd_reply_mute(chat_id, user_id, reply_message_id)
                     if isinstance(result, dict):
-                        api_delete(chat_id, reply_message_id)  # Тихо удаляем сообщение нарушителя
-                        # Отвечаем модератору на его команду
+                        api_delete(chat_id, reply_message_id)
                         api_send(chat_id, result["text"], reply_to_mid=current_message_id)
                     else:
                         api_send(chat_id, result, reply_to_mid=current_message_id)
                 else:
-                    # Ручной мут: /мут <ID> <часы>
                     args = text.split(maxsplit=2)
                     if len(args) >= 3:
                         reply = cmd_mute(chat_id, user_id, args[1].strip(), args[2].strip())
@@ -262,7 +239,6 @@ def webhook():
                     reply = cmd_unmute(chat_id, user_id, args[1].strip())
                     if reply: api_send(chat_id, reply)
 
-            # Передача прав владельца
             elif text.startswith("/передать_владельца"):
                 args = text.split(maxsplit=1)
                 if len(args) > 1:
@@ -272,7 +248,6 @@ def webhook():
                 else:
                     api_send(chat_id, "❌ Формат: `/передать_владельца <ID>`")
 
-            # Команды владельца
             elif text.startswith("/назначить_владельца"):
                 current_owner = get_bot_owner(chat_id)
                 if current_owner:
@@ -340,13 +315,11 @@ def webhook():
                 api_send(chat_id, who)
 
             else:
-                logger.info("[WEBHOOK] Regular message, calling on_message")
                 on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
                            api_send_func=api_send, api_delete_func=api_delete)
                 return jsonify({"ok": True})
 
         elif update_type == "user_added":
-            logger.info("[WEBHOOK] Processing user_added")
             chat_id = data.get("chat_id")
             inviter_id = data.get("inviter_id")
             new_user = data.get("user", {})
@@ -362,7 +335,6 @@ def webhook():
                 if msg:
                     api_send(str(chat_id), msg)
 
-        logger.info(f"[WEBHOOK] reply: {reply}")
         if reply:
             if isinstance(reply, dict):
                 api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
@@ -373,8 +345,6 @@ def webhook():
         logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)
         return jsonify({"ok": False, "error": str(e)})
 
-    logger.info("[WEBHOOK] === REQUEST COMPLETED ===")
-    logger.info("=" * 50)
     return jsonify({"ok": True})
 
 
