@@ -4,7 +4,7 @@ ECONOMY = {
     "invite_coins": 100,
 }
 
-# 15 Ролей (НОВЫЕ НАЗВАНИЯ)
+# 15 Ролей
 RANKS = [
     {"id": 0,  "name": "Новичок",              "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
     {"id": 1,  "name": "Ученик",               "icon": "📚", "min_invites": 1,   "daily_coins": 25,  "perms": ["color_gray"], "work_multiplier": 1.1, "unlocked_jobs": ["kurier"]},
@@ -23,7 +23,14 @@ RANKS = [
     {"id": 14, "name": "БОГ",                  "icon": "👑", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
 ]
 
-# Магазин декора (min_rank по ID — не меняется)
+# Цена замены квеста по ID ранга
+QUEST_REPLACE_PRICE = {
+    0: 50, 1: 75, 2: 100, 3: 150, 4: 200,
+    5: 250, 6: 300, 7: 400, 8: 500, 9: 600,
+    10: 800, 11: 1000, 12: 1500, 13: 2000, 14: 3000,
+}
+
+# Магазин декора
 DECOR_SHOP = {
     "color_blue":     {"name": "Синий ник",       "price": 100,  "min_rank": 3,  "type": "color"},
     "color_green":    {"name": "Зелёный ник",     "price": 200,  "min_rank": 4,  "type": "color"},
@@ -36,14 +43,14 @@ DECOR_SHOP = {
     "title_god":      {"name": "Титул 'Бог'",     "price": 3000, "min_rank": 14, "type": "title"},
 }
 
-# Магазин рангов (ОБНОВЛЕНО)
+# Магазин рангов
 RANK_SHOP = {
     "rank_mod":      {"name": "👮 Ранг Модератор",             "price": 100000, "rank_name": "Модератор"},
     "rank_admin":    {"name": "🏛️ Ранг Администратор",         "price": 250000, "rank_name": "Администратор"},
     "rank_main":     {"name": "🏰 Ранг Главный администратор", "price": 500000, "rank_name": "Главный администратор"},
 }
 
-# Профессии для /работа
+# Профессии
 JOBS = {
     "kurier":     {"name": "📦 Курьер",       "base_pay": 30,  "cooldown_hours": 1, "min_rank": 0},
     "tutor":      {"name": "📚 Репетитор",    "base_pay": 60,  "cooldown_hours": 1, "min_rank": 2},
@@ -123,7 +130,7 @@ AUCTION = {
     ]
 }
 
-# Достижения (ОБНОВЛЕНЫ под новые названия рангов)
+# Достижения
 ACHIEVEMENTS = {
     "first_coin":    {"name": "Первая монета",       "desc": "Заработай первую монету",         "icon": "💰", "reward": 50},
     "rich_1k":       {"name": "Тысячник",            "desc": "Накопи 1000 монет",               "icon": "💎", "reward": 200},

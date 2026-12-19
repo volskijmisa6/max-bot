@@ -340,7 +340,9 @@ def webhook():
             if isinstance(reply, dict):
                 api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
             else:
-                api_send(chat_id, reply)
+                # Добавляем кнопку "Назад" ко всем текстовым ответам
+                back_buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
+                api_send(chat_id, reply, buttons=back_buttons)
 
     except Exception as e:
         logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)

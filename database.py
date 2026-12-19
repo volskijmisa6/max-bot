@@ -50,6 +50,7 @@ def init_db():
                     daily_quests TEXT DEFAULT '',
                     daily_quests_progress TEXT DEFAULT '',
                     quests_reset_date DATE,
+                    quests_claimed INTEGER DEFAULT 0,
                     boosts TEXT DEFAULT '{}',
                     lottery_wins INTEGER DEFAULT 0,
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -240,7 +241,6 @@ def update_streak(chat_id, user_id):
 
 
 def record_message(chat_id, user_id):
-    """Записывает сообщение и начисляет монеты. Возвращает количество начисленных монет."""
     from config import ECONOMY, ANTIFARM
     today = datetime.now().date().isoformat()
     now = datetime.now()
@@ -251,20 +251,17 @@ def record_message(chat_id, user_id):
             user = cur.fetchone()
             if not user: return 0
 
-            # Проверка кулдауна
             if user["last_message_at"]:
                 last_msg = parse_datetime(user["last_message_at"])
                 if (now - last_msg).total_seconds() < ANTIFARM["message_cd"]:
                     return 0
 
-            # Сброс дневного счётчика
             if user.get("last_daily_claim") != today:
                 cur.execute(
                     "UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s",
                     (today, str(chat_id), str(user_id)))
                 user["messages_today"] = 0
 
-            # Проверяем буст "без лимита"
             no_limit = False
             try:
                 no_limit = has_active_boost(chat_id, user_id, "no_limit")
@@ -274,7 +271,6 @@ def record_message(chat_id, user_id):
             if not no_limit and user["messages_today"] >= ANTIFARM["daily_message_limit"]:
                 return 0
 
-            # Начисляем монеты (с учётом буста x2)
             coins = ECONOMY["message_coins"]
             try:
                 if has_active_boost(chat_id, user_id, "msg_x2"):
@@ -340,32 +336,37 @@ def is_bot_owner(user_id, chat_id):
     return owner_id == str(user_id)
 
 
-# === КВЕСТЫ ===
+# === НОВАЯ СИСТЕМА КВЕСТОВ ===
+
 def init_daily_quests(chat_id, user_id):
+    """Инициализирует ежедневные квесты. Сбрасывает их раз в день."""
     from config import QUEST_POOL
     today = datetime.now().date().isoformat()
 
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT quests_reset_date FROM users WHERE chat_id=%s AND user_id=%s",
+            cur.execute("""SELECT quests_reset_date, daily_quests, daily_quests_progress, quests_claimed 
+                FROM users WHERE chat_id=%s AND user_id=%s""",
                         (str(chat_id), str(user_id)))
-            row = cur.fetchone()
+            user = cur.fetchone()
 
             # Если сегодня квесты уже инициализированы — выходим
-            if row and row["quests_reset_date"] == today:
+            if user and user["quests_reset_date"] == today:
                 return
 
-            # Иначе генерируем 3 новых случайных квеста
+            # Генерируем 3 новых случайных квеста
             new_quests = random.sample(QUEST_POOL, 3)
             quest_ids = ",".join([q["id"] for q in new_quests])
             progress = ",".join(["0"] * 3)
 
-            cur.execute("""UPDATE users SET daily_quests = %s, daily_quests_progress = %s, quests_reset_date = %s
+            cur.execute("""UPDATE users SET daily_quests = %s, daily_quests_progress = %s, 
+                quests_reset_date = %s, quests_claimed = 0
                 WHERE chat_id=%s AND user_id=%s""",
                         (quest_ids, progress, today, str(chat_id), str(user_id)))
 
 
 def get_user_quests(chat_id, user_id):
+    """Возвращает текущие квесты пользователя с прогрессом."""
     from config import QUEST_POOL
     user = get_user(chat_id, user_id)
     if not user or not user.get("daily_quests"):
@@ -374,20 +375,25 @@ def get_user_quests(chat_id, user_id):
 
     quest_ids = (user["daily_quests"] or "").split(",")
     progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+    quests_claimed = user.get("quests_claimed") or 0
 
     quests = []
     for i, qid in enumerate(quest_ids):
         quest_data = next((q for q in QUEST_POOL if q["id"] == qid), None)
         if quest_data:
+            prog = int(progress[i]) if i < len(progress) else 0
             quests.append({
                 **quest_data,
-                "progress": int(progress[i]) if i < len(progress) else 0,
-                "completed": int(progress[i]) >= quest_data["target"] if i < len(progress) else False
+                "index": i,
+                "progress": prog,
+                "completed": prog >= quest_data["target"] and prog > 0,
+                "claimed": quests_claimed == 1
             })
     return quests
 
 
 def update_quest_progress(chat_id, user_id, quest_id, amount=1):
+    """Обновляет прогресс конкретного квеста."""
     from config import QUEST_POOL
     user = get_user(chat_id, user_id)
     if not user or not user.get("daily_quests"): return None
@@ -402,7 +408,7 @@ def update_quest_progress(chat_id, user_id, quest_id, amount=1):
     if not quest_data: return None
 
     current = int(progress[idx]) if idx < len(progress) else 0
-    if current < 0: return None  # Уже забрали награду
+    if current < 0: return None  # Уже заменён
 
     new_progress = min(current + amount, quest_data["target"])
     progress[idx] = str(new_progress)
@@ -412,41 +418,117 @@ def update_quest_progress(chat_id, user_id, quest_id, amount=1):
             cur.execute("""UPDATE users SET daily_quests_progress = %s WHERE chat_id=%s AND user_id=%s""",
                         (",".join(progress), str(chat_id), str(user_id)))
 
-    if new_progress == quest_data["target"] and current < quest_data["target"]:
-        return quest_data
-    return None
+    return new_progress == quest_data["target"] and current < quest_data["target"]
 
 
-def claim_quest_reward(chat_id, user_id, quest_idx):
-    from config import QUEST_POOL
+def replace_quest(chat_id, user_id, quest_idx):
+    """Заменяет квест на новый случайный. Возвращает (success, message)."""
+    from config import QUEST_POOL, RANKS
+
     user = get_user(chat_id, user_id)
-    if not user: return None
+    if not user: return False, "❌ Пользователь не найден"
+
+    # Если награда уже забрана — нельзя заменять
+    if user.get("quests_claimed") == 1:
+        return False, "❌ Награда уже забрана, новые квесты будут завтра"
 
     quest_ids = (user["daily_quests"] or "").split(",")
     progress = (user["daily_quests_progress"] or "0,0,0").split(",")
 
-    if quest_idx >= len(quest_ids): return None
+    if quest_idx >= len(quest_ids):
+        return False, "❌ Неверный индекс квеста"
 
-    quest_id = quest_ids[quest_idx]
-    quest_data = next((q for q in QUEST_POOL if q["id"] == quest_id), None)
-    if not quest_data: return None
+    # Нельзя заменить уже выполненный квест
+    current_progress = int(progress[quest_idx]) if quest_idx < len(progress) else 0
+    current_quest_id = quest_ids[quest_idx]
+    current_quest = next((q for q in QUEST_POOL if q["id"] == current_quest_id), None)
+    if current_quest and current_progress >= current_quest["target"]:
+        return False, "❌ Нельзя заменить выполненный квест"
 
-    current = int(progress[quest_idx])
-    if current < quest_data["target"]: return None
-    if current < 0: return None
+    # Цена замены зависит от ранга
+    rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
+    from config import QUEST_REPLACE_PRICE
+    price = QUEST_REPLACE_PRICE.get(rank_data["id"], 50)
 
-    add_balance(chat_id, user_id, quest_data["reward"])
+    if user["balance"] < price:
+        return False, f"❌ Недостаточно монет! Нужно **{price}** монет"
 
-    progress[quest_idx] = "-1"
+    # Выбираем новый квест, не повторяющий текущие
+    available = [q for q in QUEST_POOL if q["id"] not in quest_ids]
+    if not available:
+        return False, "❌ Нет доступных квестов для замены"
+
+    new_quest = random.choice(available)
+    quest_ids[quest_idx] = new_quest["id"]
+    progress[quest_idx] = "0"
+
+    if not spend(chat_id, user_id, price):
+        return False, "❌ Ошибка списания монет"
+
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET daily_quests_progress = %s WHERE chat_id=%s AND user_id=%s""",
-                        (",".join(progress), str(chat_id), str(user_id)))
+            cur.execute("""UPDATE users SET daily_quests = %s, daily_quests_progress = %s 
+                WHERE chat_id=%s AND user_id=%s""",
+                        (",".join(quest_ids), ",".join(progress), str(chat_id), str(user_id)))
 
-    return quest_data
+    return True, f"✅ Квест заменён на: **{new_quest['desc']}** (💰 {price} монет)"
 
 
-# === ПИТОМЦЫ ===
+def claim_all_quests_reward(chat_id, user_id):
+    """Забирает общую награду за все выполненные квесты."""
+    from config import RANKS
+
+    user = get_user(chat_id, user_id)
+    if not user: return False, "❌ Пользователь не найден"
+
+    if user.get("quests_claimed") == 1:
+        return False, "❌ Награда уже забрана"
+
+    quest_ids = (user["daily_quests"] or "").split(",")
+    progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+
+    from config import QUEST_POOL
+    total_reward = 0
+    completed_count = 0
+
+    for i, qid in enumerate(quest_ids):
+        quest_data = next((q for q in QUEST_POOL if q["id"] == qid), None)
+        if not quest_data: continue
+        prog = int(progress[i]) if i < len(progress) else 0
+        if prog >= quest_data["target"]:
+            total_reward += quest_data["reward"]
+            completed_count += 1
+
+    if completed_count == 0:
+        return False, "❌ Нет выполненных квестов"
+
+    # Множитель ранга
+    rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
+    multiplier = rank_data["work_multiplier"]
+    final_reward = int(total_reward * multiplier)
+
+    add_balance(chat_id, user_id, final_reward)
+
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET quests_claimed = 1 WHERE chat_id=%s AND user_id=%s""",
+                        (str(chat_id), str(user_id)))
+
+    return True, {
+        "total_base": total_reward,
+        "multiplier": multiplier,
+        "final_reward": final_reward,
+        "completed_count": completed_count
+    }
+
+
+# === СТАРЫЕ ФУНКЦИИ (для совместимости) ===
+
+def claim_quest_reward(chat_id, user_id, quest_idx):
+    """Старая функция — теперь используется claim_all_quests_reward."""
+    return None  # Отключено
+
+
 def get_user_pets(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -501,7 +583,6 @@ def collect_pet_income(chat_id, user_id):
     total_income = 0
     now = datetime.now()
 
-    # Проверка буста x2 питомцев
     pet_multiplier = 1.0
     try:
         if has_active_boost(chat_id, user_id, "pet_x2"):
@@ -593,11 +674,9 @@ def place_bid(chat_id, user_id, amount):
     if user["balance"] < amount:
         return False, "Недостаточно монет"
 
-    # Возвращаем предыдущему bidder его ставку
     if auction["current_bidder"]:
         add_balance(chat_id, auction["current_bidder"], auction["current_bid"])
 
-    # Списываем у нового bidder
     spend(chat_id, user_id, amount)
 
     with get_conn() as conn:

@@ -1,13 +1,14 @@
 from database import (get_user, ensure_user, add_balance, spend, set_rank, set_mute, remove_mute,
                       update_decor, record_message, get_message_author, has_perm, parse_datetime,
                       get_conn, update_username, update_streak, save_recent_message,
-                      init_daily_quests, get_user_quests, update_quest_progress, claim_quest_reward,
+                      init_daily_quests, get_user_quests, update_quest_progress,
+                      replace_quest, claim_all_quests_reward,
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
-                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP)
+                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -117,7 +118,6 @@ def cmd_profile(chat_id, user_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
-# ⬇️ ГЛАВНОЕ МЕНЮ МАГАЗИНА (с двумя кнопками: Декор и Ранги)
 def cmd_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
 
@@ -134,7 +134,6 @@ def cmd_shop(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
-# ⬇️ МАГАЗИН ДЕКОРА
 def cmd_decor_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
     rank_id = get_rank_data(user["rank"])["id"]
@@ -156,7 +155,6 @@ def cmd_decor_shop(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
-# ⬇️ МАГАЗИН РАНГОВ
 def cmd_rank_shop(chat_id, user_id):
     user = get_user(chat_id, user_id)
 
@@ -183,7 +181,6 @@ def cmd_rank_shop(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
-# ⬇️ ИНФО О РАНГЕ
 def cmd_rank_info(chat_id, user_id, rank_id):
     if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
     rank = RANK_SHOP[rank_id]
@@ -200,18 +197,17 @@ def cmd_rank_info(chat_id, user_id, rank_id):
     buttons = []
     if current_rank["id"] >= target_rank["id"]:
         text += "\n\n✅ У тебя уже есть этот ранг или выше!"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "rank_shop"}])
     elif user["balance"] < rank["price"]:
         text += f"\n\n❌ Недостаточно монет (нужно ещё {rank['price'] - user['balance']})"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "rank_shop"}])
     else:
         buttons.append([{"type": "callback", "text": f"✅ Купить за {rank['price']}", "payload": f"buy_rank_{rank_id}"}])
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "rank_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "rank_shop"}])
 
     return {"text": text, "buttons": buttons}
 
 
-# ⬇️ ПОКУПКА РАНГА
 def cmd_buy_rank(chat_id, user_id, rank_id):
     if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
     rank = RANK_SHOP[rank_id]
@@ -246,17 +242,17 @@ def cmd_decor_info(chat_id, user_id, item_id):
     buttons = []
     if owned:
         text += "\n✅ Уже куплено!"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
     elif rank_id < item["min_rank"]:
         text += f"\n❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
     elif user["balance"] < item["price"]:
         text += f"\n❌ Не хватает {item['price'] - user['balance']} монет"
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
     else:
         buttons.append(
             [{"type": "callback", "text": f"✅ Купить за {item['price']}", "payload": f"buy_decor_{item_id}"}])
-        buttons.append([{"type": "callback", "text": "🔙 К магазину", "payload": "decor_shop"}])
+        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
     return {"text": text, "buttons": buttons}
 
 
@@ -274,32 +270,76 @@ def cmd_buy_decor(chat_id, user_id, item_id):
     return "❌ Недостаточно монет"
 
 
+# ⬇️ НОВАЯ СИСТЕМА КВЕСТОВ
 def cmd_quests(chat_id, user_id):
     init_daily_quests(chat_id, user_id)
     quests = get_user_quests(chat_id, user_id)
+    user = get_user(chat_id, user_id)
+    rank_data = get_rank_data(user["rank"])
 
-    text = "📜 **Ежедневные квесты**\n\n"
+    # Проверяем, все ли квесты выполнены
+    all_completed = all(q["completed"] for q in quests)
+    claimed = user.get("quests_claimed") == 1
+
+    text = f"""📜 **Ежедневные квесты**
+🏅 Твой ранг: **{user['rank']}** (множитель x{rank_data['work_multiplier']})
+
+"""
     buttons = []
 
     for i, q in enumerate(quests):
-        if q["progress"] == -1:
-            status_line = "🏆 **Награда получена!**"
+        if claimed:
+            # Награда уже забрана
+            status_line = "🏆 **Награда получена**"
         elif q["completed"]:
             status_line = f"✅ **Выполнено!** ({q['progress']}/{q['target']})"
-            buttons.append([{"type": "callback", "text": f"🎁 Забрать #{i + 1}", "payload": f"quest_claim_{i}"}])
         else:
             status_line = f"⏳ В процессе: ({q['progress']}/{q['target']})"
 
-        text += f"{i + 1}. {q['desc']}\n   {status_line}\n   💰 Награда: **{q['reward']}** монет\n\n"
+        text += f"**{i + 1}. {q['desc']}**\n   {status_line}\n   💰 Награда: **{q['reward']}** монет\n\n"
+
+        # Кнопка замены квеста (если не выполнен и награда не забрана)
+        if not claimed and not q["completed"]:
+            rank_id = rank_data["id"]
+            price = QUEST_REPLACE_PRICE.get(rank_id, 50)
+            buttons.append([{"type": "callback", "text": f"🔄 Заменить #{i + 1} ({price}💰)",
+                             "payload": f"quest_replace_{i}"}])
+
+    # Общая награда
+    if claimed:
+        text += "━━━━━━━━━━━━━━━━━━\n🏆 **Награда за все квесты уже получена!**\nНовые квесты будут завтра."
+    elif all_completed:
+        # Считаем общую награду
+        total_base = sum(q["reward"] for q in quests)
+        final_reward = int(total_base * rank_data["work_multiplier"])
+        text += f"━━━━━━━━━━━━━━━━━━\n🎁 **Все квесты выполнены!**\n💰 Награда: **{total_base}** × {rank_data['work_multiplier']} = **{final_reward}** монет"
+        buttons.insert(0,
+                       [{"type": "callback", "text": f"🎁 Забрать {final_reward} монет", "payload": "quest_claim_all"}])
+    else:
+        completed_count = sum(1 for q in quests if q["completed"])
+        text += f"━━━━━━━━━━━━━━━━━━\n⏳ Выполнено: **{completed_count}/3** квестов"
 
     buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
 
 
-def cmd_quest_claim(chat_id, user_id, quest_idx):
-    reward = claim_quest_reward(chat_id, user_id, quest_idx)
-    if not reward: return "❌ Квест не выполнен или награда уже забрана"
-    return f"🎁 Получено **{reward['reward']}** монет за квест «{reward['desc']}»!"
+def cmd_quest_replace(chat_id, user_id, quest_idx):
+    success, msg = replace_quest(chat_id, user_id, quest_idx)
+    return msg
+
+
+def cmd_quest_claim_all(chat_id, user_id):
+    success, result = claim_all_quests_reward(chat_id, user_id)
+    if not success:
+        return result
+
+    return f"""🎉 **Награда получена!**
+
+💰 Базовая награда: **{result['total_base']}** монет
+🏅 Множитель ранга: **x{result['multiplier']}**
+💎 Итого: **+{result['final_reward']}** монет
+
+✅ Выполнено квестов: **{result['completed_count']}**"""
 
 
 def cmd_work_menu(chat_id, user_id):
@@ -348,9 +388,11 @@ def cmd_work_do(chat_id, user_id, job_id):
             can_work = False
 
     if not can_work:
-        return f"""❌ **Не удалось поработать**
+        return """❌ **Не удалось поработать**
 
-Вы уже работали недавно. Следующая смена будет доступна через час."""
+Вы уже работали недавно. Следующая смена будет доступна через час.
+
+🔙 Нажми «Назад», чтобы вернуться."""
 
     multiplier = rank_data["work_multiplier"]
     if has_active_boost(chat_id, user_id, "work_x2"):
@@ -382,7 +424,7 @@ def cmd_work_do(chat_id, user_id, job_id):
 
     text += f"\n\n⏳ Следующая смена через **1 час**"
 
-    return text
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "work_menu"}]]}
 
 
 def cmd_casino_menu(chat_id, user_id):
@@ -717,7 +759,7 @@ def cmd_help(chat_id, user_id):
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
 • 🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет
 • 💼 Работа: от 30 до 250 монет
-• 📜 Квесты: 50-300 монет
+• 📜 Квесты: 50-300 монет (×множитель ранга)
 • 🎰 Казино: рискни и выиграй!
 • 📦 Сундуки: случайные награды
 • 🐾 Питомцы: пассивный доход
@@ -1020,10 +1062,12 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("buy_decor_"):
         return cmd_buy_decor(chat_id, user_id, callback_data.replace("buy_decor_", ""))
 
-    # Квесты
-    if callback_data.startswith("quest_claim_"):
-        idx = int(callback_data.replace("quest_claim_", ""))
-        return cmd_quest_claim(chat_id, user_id, idx)
+    # ⬇️ НОВАЯ СИСТЕМА КВЕСТОВ
+    if callback_data == "quest_claim_all":
+        return cmd_quest_claim_all(chat_id, user_id)
+    if callback_data.startswith("quest_replace_"):
+        idx = int(callback_data.replace("quest_replace_", ""))
+        return cmd_quest_replace(chat_id, user_id, idx)
 
     # Работа
     if callback_data.startswith("work_do_"):
@@ -1049,7 +1093,7 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("boost_buy_"):
         return cmd_boost_buy(chat_id, user_id, callback_data.replace("boost_buy_", ""))
 
-    # ⬇️ НОВЫЕ: Магазин рангов
+    # Магазин рангов
     if callback_data.startswith("rank_info_"):
         return cmd_rank_info(chat_id, user_id, callback_data.replace("rank_info_", ""))
     if callback_data.startswith("buy_rank_"):
