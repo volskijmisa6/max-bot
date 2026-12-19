@@ -49,7 +49,7 @@ def init_db():
                     achievements TEXT DEFAULT '',
                     daily_quests TEXT DEFAULT '',
                     daily_quests_progress TEXT DEFAULT '',
-                    quests_reset_date DATE,
+                    quests_reset_date TEXT DEFAULT '',
                     quests_claimed INTEGER DEFAULT 0,
                     boosts TEXT DEFAULT '{}',
                     lottery_wins INTEGER DEFAULT 0,
@@ -336,7 +336,7 @@ def is_bot_owner(user_id, chat_id):
     return owner_id == str(user_id)
 
 
-# === НОВАЯ СИСТЕМА КВЕСТОВ ===
+# === ИСПРАВЛЕННАЯ СИСТЕМА КВЕСТОВ ===
 
 def init_daily_quests(chat_id, user_id):
     """Инициализирует ежедневные квесты. Сбрасывает их раз в день."""
@@ -350,8 +350,14 @@ def init_daily_quests(chat_id, user_id):
                         (str(chat_id), str(user_id)))
             user = cur.fetchone()
 
+            if not user:
+                return
+
+            # Проверяем, нужно ли сбрасывать квесты
+            reset_date = user.get("quests_reset_date") or ""
+
             # Если сегодня квесты уже инициализированы — выходим
-            if user and user["quests_reset_date"] == today:
+            if str(reset_date) == today:
                 return
 
             # Генерируем 3 новых случайных квеста
@@ -368,14 +374,24 @@ def init_daily_quests(chat_id, user_id):
 def get_user_quests(chat_id, user_id):
     """Возвращает текущие квесты пользователя с прогрессом."""
     from config import QUEST_POOL
-    user = get_user(chat_id, user_id)
-    if not user or not user.get("daily_quests"):
-        init_daily_quests(chat_id, user_id)
-        user = get_user(chat_id, user_id)
 
-    quest_ids = (user["daily_quests"] or "").split(",")
-    progress = (user["daily_quests_progress"] or "0,0,0").split(",")
+    # Сначала инициализируем квесты (если нужно)
+    init_daily_quests(chat_id, user_id)
+
+    # Получаем пользователя заново
+    user = get_user(chat_id, user_id)
+    if not user:
+        return []
+
+    quest_ids_str = user.get("daily_quests") or ""
+    progress_str = user.get("daily_quests_progress") or "0,0,0"
     quests_claimed = user.get("quests_claimed") or 0
+
+    if not quest_ids_str:
+        return []
+
+    quest_ids = quest_ids_str.split(",")
+    progress = progress_str.split(",")
 
     quests = []
     for i, qid in enumerate(quest_ids):
@@ -423,7 +439,7 @@ def update_quest_progress(chat_id, user_id, quest_id, amount=1):
 
 def replace_quest(chat_id, user_id, quest_idx):
     """Заменяет квест на новый случайный. Возвращает (success, message)."""
-    from config import QUEST_POOL, RANKS
+    from config import QUEST_POOL, RANKS, QUEST_REPLACE_PRICE
 
     user = get_user(chat_id, user_id)
     if not user: return False, "❌ Пользователь не найден"
@@ -447,7 +463,6 @@ def replace_quest(chat_id, user_id, quest_idx):
 
     # Цена замены зависит от ранга
     rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
-    from config import QUEST_REPLACE_PRICE
     price = QUEST_REPLACE_PRICE.get(rank_data["id"], 50)
 
     if user["balance"] < price:
@@ -476,7 +491,7 @@ def replace_quest(chat_id, user_id, quest_idx):
 
 def claim_all_quests_reward(chat_id, user_id):
     """Забирает общую награду за все выполненные квесты."""
-    from config import RANKS
+    from config import RANKS, QUEST_POOL
 
     user = get_user(chat_id, user_id)
     if not user: return False, "❌ Пользователь не найден"
@@ -487,7 +502,6 @@ def claim_all_quests_reward(chat_id, user_id):
     quest_ids = (user["daily_quests"] or "").split(",")
     progress = (user["daily_quests_progress"] or "0,0,0").split(",")
 
-    from config import QUEST_POOL
     total_reward = 0
     completed_count = 0
 
@@ -526,7 +540,7 @@ def claim_all_quests_reward(chat_id, user_id):
 
 def claim_quest_reward(chat_id, user_id, quest_idx):
     """Старая функция — теперь используется claim_all_quests_reward."""
-    return None  # Отключено
+    return None
 
 
 def get_user_pets(chat_id, user_id):
