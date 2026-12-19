@@ -16,6 +16,15 @@ import random
 logger = logging.getLogger(__name__)
 
 
+# ⬇️ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ: добавляет кнопку "Назад" к любому тексту
+def with_back(text, back_payload="back_to_start"):
+    """Оборачивает текст в словарь с кнопкой 'Назад'."""
+    return {
+        "text": text,
+        "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": back_payload}]]
+    }
+
+
 def get_display_name(user):
     name = user.get("username") or f"ID:{user.get('user_id', '?')}"
     if user.get("decor_frame"): name = f"『{name}』"
@@ -87,7 +96,7 @@ def cmd_start(chat_id, user_id, username):
 
 def cmd_profile(chat_id, user_id):
     user = get_user(chat_id, user_id)
-    if not user: return "❌ Пользователь не найден"
+    if not user: return with_back("❌ Пользователь не найден")
     rank_data = get_rank_data(user["rank"])
     next_rank = RANKS[rank_data["id"] + 1] if rank_data["id"] < len(RANKS) - 1 else None
 
@@ -182,7 +191,7 @@ def cmd_rank_shop(chat_id, user_id):
 
 
 def cmd_rank_info(chat_id, user_id, rank_id):
-    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    if rank_id not in RANK_SHOP: return with_back("❌ Ранг не найден")
     rank = RANK_SHOP[rank_id]
     user = get_user(chat_id, user_id)
     current_rank = get_rank_data(user["rank"])
@@ -209,27 +218,27 @@ def cmd_rank_info(chat_id, user_id, rank_id):
 
 
 def cmd_buy_rank(chat_id, user_id, rank_id):
-    if rank_id not in RANK_SHOP: return "❌ Ранг не найден"
+    if rank_id not in RANK_SHOP: return with_back("❌ Ранг не найден")
     rank = RANK_SHOP[rank_id]
     user = get_user(chat_id, user_id)
     current_rank = get_rank_data(user["rank"])
     target_rank = get_rank_data(rank["rank_name"])
 
     if current_rank["id"] >= target_rank["id"]:
-        return "❌ У тебя уже есть этот ранг или выше!"
+        return with_back("❌ У тебя уже есть этот ранг или выше!")
 
     if user["balance"] < rank["price"]:
-        return f"❌ Недостаточно монет! Нужно ещё {rank['price'] - user['balance']}"
+        return with_back(f"❌ Недостаточно монет! Нужно ещё {rank['price'] - user['balance']}")
 
     if spend(chat_id, user_id, rank["price"]):
         set_rank(chat_id, user_id, rank["rank_name"])
         check_achievements(chat_id, user_id)
-        return f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!"
-    return "❌ Ошибка покупки"
+        return with_back(f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!")
+    return with_back("❌ Ошибка покупки")
 
 
 def cmd_decor_info(chat_id, user_id, item_id):
-    if item_id not in DECOR_SHOP: return "❌ Не найдено"
+    if item_id not in DECOR_SHOP: return with_back("❌ Не найдено")
     item = DECOR_SHOP[item_id]
     user = get_user(chat_id, user_id)
     rank_id = get_rank_data(user["rank"])["id"]
@@ -261,23 +270,21 @@ def cmd_buy_decor(chat_id, user_id, item_id):
     user = get_user(chat_id, user_id)
     rank_id = get_rank_data(user["rank"])["id"]
 
-    if user.get(f"decor_{item['type']}") == item_id: return "❌ Уже куплено!"
-    if rank_id < item["min_rank"]: return f"❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
+    if user.get(f"decor_{item['type']}") == item_id: return with_back("❌ Уже куплено!")
+    if rank_id < item["min_rank"]: return with_back(f"❌ Нужен ранг {RANKS[item['min_rank']]['name']}")
     if spend(chat_id, user_id, item["price"]):
         update_decor(chat_id, user_id, item["type"], item_id)
         check_achievements(chat_id, user_id)
-        return f"✅ Куплено: **{item['name']}**!"
-    return "❌ Недостаточно монет"
+        return with_back(f"✅ Куплено: **{item['name']}**!")
+    return with_back("❌ Недостаточно монет")
 
 
-# ⬇️ НОВАЯ СИСТЕМА КВЕСТОВ
 def cmd_quests(chat_id, user_id):
     init_daily_quests(chat_id, user_id)
     quests = get_user_quests(chat_id, user_id)
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
 
-    # Проверяем, все ли квесты выполнены
     all_completed = all(q["completed"] for q in quests)
     claimed = user.get("quests_claimed") == 1
 
@@ -289,7 +296,6 @@ def cmd_quests(chat_id, user_id):
 
     for i, q in enumerate(quests):
         if claimed:
-            # Награда уже забрана
             status_line = "🏆 **Награда получена**"
         elif q["completed"]:
             status_line = f"✅ **Выполнено!** ({q['progress']}/{q['target']})"
@@ -298,18 +304,15 @@ def cmd_quests(chat_id, user_id):
 
         text += f"**{i + 1}. {q['desc']}**\n   {status_line}\n   💰 Награда: **{q['reward']}** монет\n\n"
 
-        # Кнопка замены квеста (если не выполнен и награда не забрана)
         if not claimed and not q["completed"]:
             rank_id = rank_data["id"]
             price = QUEST_REPLACE_PRICE.get(rank_id, 50)
             buttons.append([{"type": "callback", "text": f"🔄 Заменить #{i + 1} ({price}💰)",
                              "payload": f"quest_replace_{i}"}])
 
-    # Общая награда
     if claimed:
         text += "━━━━━━━━━━━━━━━━━━\n🏆 **Награда за все квесты уже получена!**\nНовые квесты будут завтра."
     elif all_completed:
-        # Считаем общую награду
         total_base = sum(q["reward"] for q in quests)
         final_reward = int(total_base * rank_data["work_multiplier"])
         text += f"━━━━━━━━━━━━━━━━━━\n🎁 **Все квесты выполнены!**\n💰 Награда: **{total_base}** × {rank_data['work_multiplier']} = **{final_reward}** монет"
@@ -325,21 +328,21 @@ def cmd_quests(chat_id, user_id):
 
 def cmd_quest_replace(chat_id, user_id, quest_idx):
     success, msg = replace_quest(chat_id, user_id, quest_idx)
-    return msg
+    return with_back(msg)
 
 
 def cmd_quest_claim_all(chat_id, user_id):
     success, result = claim_all_quests_reward(chat_id, user_id)
     if not success:
-        return result
+        return with_back(result)
 
-    return f"""🎉 **Награда получена!**
+    return with_back(f"""🎉 **Награда получена!**
 
 💰 Базовая награда: **{result['total_base']}** монет
 🏅 Множитель ранга: **x{result['multiplier']}**
 💎 Итого: **+{result['final_reward']}** монет
 
-✅ Выполнено квестов: **{result['completed_count']}**"""
+✅ Выполнено квестов: **{result['completed_count']}**""")
 
 
 def cmd_work_menu(chat_id, user_id):
@@ -368,7 +371,7 @@ def cmd_work_menu(chat_id, user_id):
 
 
 def cmd_work_do(chat_id, user_id, job_id):
-    if job_id not in JOBS: return "❌ Профессия не найдена"
+    if job_id not in JOBS: return with_back("❌ Профессия не найдена")
     job = JOBS[job_id]
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
@@ -376,7 +379,7 @@ def cmd_work_do(chat_id, user_id, job_id):
 
     if rank_id < job["min_rank"]:
         required_rank = RANKS[job["min_rank"]]["name"]
-        return f"❌ Профессия **{job['name']}** доступна с ранга **{required_rank}**"
+        return with_back(f"❌ Профессия **{job['name']}** доступна с ранга **{required_rank}**")
 
     now = datetime.now()
     can_work = True
@@ -388,11 +391,12 @@ def cmd_work_do(chat_id, user_id, job_id):
             can_work = False
 
     if not can_work:
-        return """❌ **Не удалось поработать**
+        return {
+            "text": """❌ **Не удалось поработать**
 
-Вы уже работали недавно. Следующая смена будет доступна через час.
-
-🔙 Нажми «Назад», чтобы вернуться."""
+Вы уже работали недавно. Следующая смена будет доступна через час.""",
+            "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "work_menu"}]]
+        }
 
     multiplier = rank_data["work_multiplier"]
     if has_active_boost(chat_id, user_id, "work_x2"):
@@ -443,8 +447,8 @@ def cmd_casino_menu(chat_id, user_id):
 
 def cmd_roulette(chat_id, user_id, bet):
     user = get_user(chat_id, user_id)
-    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
-    if user["balance"] < bet: return "❌ Недостаточно монет"
+    if bet < CASINO["min_bet"]: return with_back(f"❌ Минимальная ставка: {CASINO['min_bet']} монет")
+    if user["balance"] < bet: return with_back("❌ Недостаточно монет")
 
     spend(chat_id, user_id, bet)
     multiplier = random.choice(CASINO["roulette_multipliers"])
@@ -462,16 +466,16 @@ def cmd_roulette(chat_id, user_id, bet):
     check_achievements(chat_id, user_id)
 
     if multiplier == 0:
-        return f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!"
+        return with_back(f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!")
     else:
-        return f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет"
+        return with_back(f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет")
 
 
 def cmd_dice(chat_id, user_id, bet, guess):
     user = get_user(chat_id, user_id)
-    if bet < CASINO["min_bet"]: return f"❌ Минимальная ставка: {CASINO['min_bet']} монет"
-    if user["balance"] < bet: return "❌ Недостаточно монет"
-    if guess < 1 or guess > 6: return "❌ Число должно быть от 1 до 6"
+    if bet < CASINO["min_bet"]: return with_back(f"❌ Минимальная ставка: {CASINO['min_bet']} монет")
+    if user["balance"] < bet: return with_back("❌ Недостаточно монет")
+    if guess < 1 or guess > 6: return with_back("❌ Число должно быть от 1 до 6")
 
     spend(chat_id, user_id, bet)
     dice = random.randint(1, 6)
@@ -487,9 +491,11 @@ def cmd_dice(chat_id, user_id, bet, guess):
     if dice == guess:
         winnings = bet * CASINO["dice_multiplier"]
         add_balance(chat_id, user_id, winnings)
-        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})"
+        return with_back(
+            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})")
     else:
-        return f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет"
+        return with_back(
+            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет")
 
 
 def cmd_pets(chat_id, user_id):
@@ -534,20 +540,20 @@ def cmd_pets(chat_id, user_id):
 
 
 def cmd_pet_buy(chat_id, user_id, pet_type):
-    return f"📝 Напиши: `/купить_питомца {pet_type} <имя>`\nПример: `/купить_питомца {pet_type} Барсик`"
+    return with_back(f"📝 Напиши: `/купить_питомца {pet_type} <имя>`\nПример: `/купить_питомца {pet_type} Барсик`")
 
 
 def cmd_pet_feed(chat_id, user_id, pet_type):
     success, msg = feed_pet(chat_id, user_id, pet_type)
     if success:
         update_quest_progress(chat_id, user_id, "feed1", 1)
-    return f"{'✅' if success else '❌'} {msg}"
+    return with_back(f"{'✅' if success else '❌'} {msg}")
 
 
 def cmd_pets_collect(chat_id, user_id):
     income = collect_pet_income(chat_id, user_id)
-    if income == 0: return "💤 Пока что дохода нет. Покорми питомцев!"
-    return f"💰 Собрано: **+{income}** монет от питомцев!"
+    if income == 0: return with_back("💤 Пока что дохода нет. Покорми питомцев!")
+    return with_back(f"💰 Собрано: **+{income}** монет от питомцев!")
 
 
 def cmd_chests(chat_id, user_id):
@@ -566,12 +572,12 @@ def cmd_chests(chat_id, user_id):
 
 
 def cmd_chest_open(chat_id, user_id, chest_id):
-    if chest_id not in CHESTS: return "❌ Сундук не найден"
+    if chest_id not in CHESTS: return with_back("❌ Сундук не найден")
     chest = CHESTS[chest_id]
     user = get_user(chat_id, user_id)
 
-    if user["balance"] < chest["price"]: return f"❌ Нужно {chest['price']} монет"
-    if not spend(chat_id, user_id, chest["price"]): return "❌ Ошибка списания"
+    if user["balance"] < chest["price"]: return with_back(f"❌ Нужно {chest['price']} монет")
+    if not spend(chat_id, user_id, chest["price"]): return with_back("❌ Ошибка списания")
 
     reward = random.choices(chest["rewards"], weights=chest["weights"])[0]
     add_balance(chat_id, user_id, reward)
@@ -585,7 +591,7 @@ def cmd_chest_open(chat_id, user_id, chest_id):
     check_achievements(chat_id, user_id)
 
     emoji = "🎉" if reward >= chest["rewards"][-1] else "✨" if reward >= chest["rewards"][1] else "💫"
-    return f"{chest['name']}\n\n{emoji} Выпало: **{reward}** монет!"
+    return with_back(f"{chest['name']}\n\n{emoji} Выпало: **{reward}** монет!")
 
 
 def cmd_boosts(chat_id, user_id):
@@ -618,21 +624,21 @@ def cmd_boosts(chat_id, user_id):
 
 
 def cmd_boost_buy(chat_id, user_id, boost_id):
-    if boost_id not in BOOSTS: return "❌ Буст не найден"
+    if boost_id not in BOOSTS: return with_back("❌ Буст не найден")
     boost = BOOSTS[boost_id]
     user = get_user(chat_id, user_id)
 
     if user["balance"] < boost["price"]:
-        return f"❌ Нужно {boost['price']} монет"
+        return with_back(f"❌ Нужно {boost['price']} монет")
 
     if not spend(chat_id, user_id, boost["price"]):
-        return "❌ Ошибка списания"
+        return with_back("❌ Ошибка списания")
 
     add_boost(chat_id, user_id, boost_id, boost["duration_hours"])
     update_quest_progress(chat_id, user_id, "boost1", 1)
     check_achievements(chat_id, user_id)
 
-    return f"✅ Куплен буст **{boost['name']}** на **{boost['duration_hours']}ч**!"
+    return with_back(f"✅ Куплен буст **{boost['name']}** на **{boost['duration_hours']}ч**!")
 
 
 def cmd_lottery(chat_id, user_id):
@@ -667,22 +673,22 @@ def cmd_lottery(chat_id, user_id):
 def cmd_lottery_buy(chat_id, user_id):
     success, msg = buy_lottery_ticket(chat_id, user_id)
     if success:
-        return f"✅ {msg} Удачи в розыгрыше!"
-    return f"❌ {msg}"
+        return with_back(f"✅ {msg} Удачи в розыгрыше!")
+    return with_back(f"❌ {msg}")
 
 
 def cmd_gift(chat_id, user_id, target_id, amount):
     user = get_user(chat_id, user_id)
     target = get_user(chat_id, target_id)
 
-    if not target: return "❌ Получатель не найден"
-    if str(target_id) == str(user_id): return "❌ Нельзя дарить себе"
+    if not target: return with_back("❌ Получатель не найден")
+    if str(target_id) == str(user_id): return with_back("❌ Нельзя дарить себе")
     try:
         amount = int(amount)
     except:
-        return "❌ Сумма должна быть числом"
-    if amount <= 0: return "❌ Сумма должна быть положительной"
-    if user["balance"] < amount: return "❌ Недостаточно монет"
+        return with_back("❌ Сумма должна быть числом")
+    if amount <= 0: return with_back("❌ Сумма должна быть положительной")
+    if user["balance"] < amount: return with_back("❌ Недостаточно монет")
 
     spend(chat_id, user_id, amount)
     add_balance(chat_id, target_id, amount)
@@ -694,7 +700,7 @@ def cmd_gift(chat_id, user_id, target_id, amount):
 
     update_quest_progress(chat_id, user_id, "gift1", 1)
     check_achievements(chat_id, user_id)
-    return f"🎁 Ты подарил **{amount}** монет пользователю **{get_user_name(target)}**!"
+    return with_back(f"🎁 Ты подарил **{amount}** монет пользователю **{get_user_name(target)}**!")
 
 
 def cmd_top(chat_id, user_id):
@@ -1032,7 +1038,6 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
     return response_text
 
 
-# ⬇️ ОБНОВЛЁННЫЙ handle_callback
 def handle_callback(chat_id, user_id, callback_data):
     # Основные разделы
     if callback_data == "shop": return cmd_shop(chat_id, user_id)
@@ -1049,7 +1054,7 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "boosts": return cmd_boosts(chat_id, user_id)
     if callback_data == "lottery": return cmd_lottery(chat_id, user_id)
     if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
-    if callback_data == "work_locked": return "❌ Эта профессия заблокирована. Повысь ранг!"
+    if callback_data == "work_locked": return with_back("❌ Эта профессия заблокирована. Повысь ранг!")
 
     # Возврат в главное меню
     if callback_data == "back_to_start":
@@ -1062,7 +1067,7 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("buy_decor_"):
         return cmd_buy_decor(chat_id, user_id, callback_data.replace("buy_decor_", ""))
 
-    # ⬇️ НОВАЯ СИСТЕМА КВЕСТОВ
+    # Квесты
     if callback_data == "quest_claim_all":
         return cmd_quest_claim_all(chat_id, user_id)
     if callback_data.startswith("quest_replace_"):
@@ -1075,9 +1080,9 @@ def handle_callback(chat_id, user_id, callback_data):
 
     # Казино
     if callback_data == "casino_roulette":
-        return "🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет"
+        return with_back("🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет")
     if callback_data == "casino_dice":
-        return "🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!"
+        return with_back("🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!")
 
     # Питомцы
     if callback_data.startswith("pet_buy_"):
@@ -1099,4 +1104,4 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("buy_rank_"):
         return cmd_buy_rank(chat_id, user_id, callback_data.replace("buy_rank_", ""))
 
-    return "❓ Неизвестная команда"
+    return with_back("❓ Неизвестная команда")
