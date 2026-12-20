@@ -159,8 +159,8 @@ ACHIEVEMENTS = {
 
 # Анти-фарм
 ANTIFARM = {
-    "daily_message_limit": 20,
-    "message_cd": 30,
+    "daily_message_limit": 50,
+    "message_cd": 5,
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"
