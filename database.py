@@ -256,7 +256,7 @@ def record_message(chat_id, user_id):
                 if (now - last_msg).total_seconds() < ANTIFARM["message_cd"]:
                     return 0
 
-            if user.get("last_daily_claim") != today:
+            if str(user.get("last_daily_claim") or "") != today:
                 cur.execute(
                     "UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s",
                     (today, str(chat_id), str(user_id)))

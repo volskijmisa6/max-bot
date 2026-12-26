@@ -46,7 +46,7 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
     if callback_id:
         api_url = "https://platform-api2.max.ru/answers"
         params = {"callback_id": callback_id}
-        payload = {"message": {"text": text}}
+        payload = {"message": {"text": text, "format": "markdown"}}
         if buttons:
             payload["message"]["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
     else:
@@ -57,7 +57,7 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
         elif chat_id:
             params["chat_id"] = str(chat_id)
 
-        payload = {"text": text}
+        payload = {"text": text, "format": "markdown"}
         if reply_to_mid:
             payload["reply_to_message_id"] = str(reply_to_mid)
 
@@ -91,6 +91,7 @@ def webhook():
     try:
         data = request.get_json(force=True)
         update_type = data.get("update_type")
+        reply = None
 
         # Создаем уникальный ключ запроса для защиты от дублей
         # Используем комбинацию типа события, ID пользователя и времени
@@ -233,12 +234,14 @@ def webhook():
 
                     if reply:
                         api_send(chat_id, reply)
+                    reply = None
 
             elif text.startswith("/размут "):
                 args = text.split(maxsplit=1)
                 if len(args) > 1:
                     reply = cmd_unmute(chat_id, user_id, args[1].strip())
                     if reply: api_send(chat_id, reply)
+                    reply = None
 
             elif text.startswith("/передать_владельца"):
                 args = text.split(maxsplit=1)
@@ -246,6 +249,7 @@ def webhook():
                     new_owner_id = args[1].strip()
                     reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
                     if reply: api_send(chat_id, reply)
+                    reply = None
                 else:
                     api_send(chat_id, "❌ Формат: `/передать_владельца <ID>`")
 
@@ -311,6 +315,7 @@ def webhook():
             elif text.startswith("/розыгрыш"):
                 reply = cmd_draw_lottery(chat_id, user_id)
                 if reply: api_send(chat_id, reply)
+                reply = None
             elif text.startswith("/кто "):
                 who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
                 api_send(chat_id, who)
