@@ -13,12 +13,16 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
                       cmd_roulette, cmd_dice, cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
-                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank, cmd_decor_shop)
+                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank, cmd_decor_shop,
+                      cmd_slots, cmd_quiz, cmd_guess, cmd_knb, cmd_prediction)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
-                      add_balance, spend, set_rank, save_recent_message,
-                      buy_pet, update_quest_progress)
-from config import RANKS, PETS
+                      add_balance, spend, set_rank, set_mute, save_recent_message,
+                      buy_pet, update_quest_progress,
+                      get_user_message_ids, clear_user_recent_messages, reset_spam_strikes)
+from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
+from hints import start_hint_loop
+import threading
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
 logger = logging.getLogger(__name__)
@@ -85,6 +89,63 @@ def api_delete(chat_id, message_id):
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
         return False
+
+
+def api_remove_member(chat_id, user_id, block=True):
+    """Удаление участника из чата (бот должен быть админом с правом add_remove_members)."""
+    url = f"https://platform-api2.max.ru/chats/{chat_id}/members"
+    params = {"user_id": str(user_id)}
+    if block:
+        params["block"] = "true"
+    headers = {"Authorization": MAX_API_TOKEN}
+    try:
+        r = requests.delete(url, params=params, headers=headers, timeout=10, verify=False)
+        ok = False
+        try:
+            ok = r.status_code == 200 and r.json().get("success") in (True, "true")
+        except Exception:
+            pass
+        logger.info(f"[KICK] Удаление участника {user_id} из {chat_id}: {r.status_code} {r.text[:200]}")
+        return ok
+    except Exception as e:
+        logger.error(f"[KICK] Ошибка удаления участника {user_id}: {e}")
+        return False
+
+
+def kick_spammer(chat_id, user_id, name=None, announce=None):
+    """Злостный спамер: удаляет все известные сообщения и удаляет из чата.
+    Запускается в фоновом потоке: MAX разрешает не более 2 удалений сообщений/сек."""
+    deleted = 0
+    try:
+        ids = get_user_message_ids(chat_id, user_id, limit=ANTISPAM.get("kick_delete_limit", 100))
+        delay = ANTISPAM.get("delete_rate_sec", 0.6)
+        for mid in ids:
+            if api_delete(chat_id, mid):
+                deleted += 1
+            time.sleep(delay)
+        logger.info(f"[KICK] Удалено сообщений {user_id}: {deleted} из {len(ids)}")
+    except Exception as e:
+        logger.error(f"[KICK] Ошибка удаления сообщений {user_id}: {e}")
+
+    ok = api_remove_member(chat_id, user_id, block=ANTISPAM.get("kick_block", True))
+    if ok:
+        try:
+            reset_spam_strikes(chat_id, user_id)
+            clear_user_recent_messages(chat_id, user_id)
+        except Exception as e:
+            logger.error(f"[KICK] Ошибка очистки БД: {e}")
+        if announce:
+            api_send(chat_id, announce)
+    else:
+        # Не хватило прав администратора — хотя бы мут на 24 часа
+        try:
+            set_mute(chat_id, user_id, 24)
+        except Exception as e:
+            logger.error(f"[KICK] Не удалось выдать мут: {e}")
+        api_send(chat_id,
+                 f"⚠️ Не удалось удалить **{name or user_id}** из чата "
+                 f"(нужны права администратора «Добавление и удаление участников»). "
+                 f"Выдан мут на 24 часа.")
 
 
 @app.route("/webhook", methods=["POST"])
@@ -164,7 +225,14 @@ def webhook():
                 if spam:
                     if current_message_id:
                         api_delete(chat_id, current_message_id)
-                    if spam.get("announce"):
+                    if spam.get("kick"):
+                        # злостный спамер: удалить все сообщения и выгнать из чата (в фоне)
+                        threading.Thread(
+                            target=kick_spammer,
+                            args=(chat_id, user_id, spam.get("name") or username, spam.get("announce")),
+                            daemon=True,
+                        ).start()
+                    elif spam.get("announce"):
                         api_send(chat_id, spam["announce"])
                     return jsonify({"ok": True})
 
@@ -331,6 +399,27 @@ def webhook():
                 who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
                 api_send(chat_id, who)
 
+            # ===== 🎲 Развлечения =====
+            elif text.startswith("/слоты"):
+                try:
+                    bet = int(text.split()[1])
+                    reply = cmd_slots(chat_id, user_id, bet)
+                except:
+                    reply = "❌ Формат: `/слоты <ставка>`"
+            elif text.startswith("/викторина"):
+                reply = cmd_quiz(chat_id, user_id)
+            elif text.startswith("/угадай"):
+                reply = cmd_guess(chat_id, user_id)
+            elif text.startswith("/кнб"):
+                parts = text.split()
+                if len(parts) >= 2:
+                    bet_str = parts[2] if len(parts) >= 3 else None
+                    reply = cmd_knb(chat_id, user_id, parts[1], bet_str)
+                else:
+                    reply = "❌ Формат: `/кнб камень|ножницы|бумага [ставка]`"
+            elif text.startswith("/предсказание"):
+                reply = cmd_prediction(chat_id, user_id)
+
             else:
                 on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
                            api_send_func=api_send, api_delete_func=api_delete)
@@ -365,6 +454,13 @@ def webhook():
         return jsonify({"ok": False, "error": str(e)})
 
     return jsonify({"ok": True})
+
+
+# Ненавязчивые подсказки участникам про приглашение друзей (фоновый поток)
+try:
+    start_hint_loop(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
+except Exception as e:
+    logger.error(f"[HINTS] Не удалось запустить напоминания: {e}")
 
 
 if __name__ == "__main__":

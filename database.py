@@ -163,6 +163,20 @@ def update_username(chat_id, user_id, username):
                         (username, str(chat_id), str(user_id), username))
 
 
+def touch_user(chat_id, user_id, username=None):
+    """Один запрос вместо ensure_user + update_username + get_user (экономия трафика).
+    Создаёт пользователя, если его нет, обновляет ник и возвращает строку пользователя."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO users (chat_id, user_id, username) VALUES (%s, %s, %s)
+                ON CONFLICT (chat_id, user_id) DO UPDATE
+                    SET username = COALESCE(NULLIF(EXCLUDED.username, ''), users.username)
+                RETURNING *""",
+                        (str(chat_id), str(user_id), username or None))
+            return cur.fetchone()
+
+
 def add_balance(chat_id, user_id, amount):
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -291,52 +305,57 @@ def update_streak(chat_id, user_id):
             return new_streak, bonus
 
 
-def record_message(chat_id, user_id):
+def record_message(chat_id, user_id, user=None):
+    """Начисляет монеты за сообщение. Экономит трафик:
+    • если передана готовая строка пользователя (из touch_user) — не делает SELECT;
+    • бусты читаются из строки пользователя, без дополнительных запросов;
+    • один UPDATE ... RETURNING вместо SELECT+UPDATE+сброс лимита.
+    Возвращает (coins, обновлённая_строка_пользователя)."""
     from config import ECONOMY, ANTIFARM
     today = datetime.now().date().isoformat()
     now = datetime.now()
 
+    if user is None:
+        user = get_user(chat_id, user_id)
+    if not user:
+        return 0, None
+
+    if user["last_message_at"]:
+        last_msg = parse_datetime(user["last_message_at"])
+        if last_msg and (now - last_msg).total_seconds() < ANTIFARM["message_cd"]:
+            return 0, user
+
+    messages_today = user["messages_today"] or 0
+    if str(user.get("last_daily_claim") or "") != today:
+        messages_today = 0
+
+    active_boosts = {}
+    try:
+        raw = user.get("boosts") or "{}"
+        for bid, end in json.loads(raw).items():
+            dt = parse_datetime(end)
+            if dt and dt > now:
+                active_boosts[bid] = True
+    except Exception:
+        pass
+
+    if "no_limit" not in active_boosts and messages_today >= ANTIFARM["daily_message_limit"]:
+        return 0, user
+
+    coins = ECONOMY["message_coins"] * (2 if "msg_x2" in active_boosts else 1)
+
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users WHERE chat_id=%s AND user_id=%s", (str(chat_id), str(user_id)))
-            user = cur.fetchone()
-            if not user: return 0
-
-            if user["last_message_at"]:
-                last_msg = parse_datetime(user["last_message_at"])
-                if (now - last_msg).total_seconds() < ANTIFARM["message_cd"]:
-                    return 0
-
-            if str(user.get("last_daily_claim") or "") != today:
-                cur.execute(
-                    "UPDATE users SET messages_today = 0, last_daily_claim = %s WHERE chat_id=%s AND user_id=%s",
-                    (today, str(chat_id), str(user_id)))
-                user["messages_today"] = 0
-
-            no_limit = False
-            try:
-                no_limit = has_active_boost(chat_id, user_id, "no_limit")
-            except:
-                pass
-
-            if not no_limit and user["messages_today"] >= ANTIFARM["daily_message_limit"]:
-                return 0
-
-            coins = ECONOMY["message_coins"]
-            try:
-                if has_active_boost(chat_id, user_id, "msg_x2"):
-                    coins *= 2
-            except:
-                pass
-
             cur.execute("""UPDATE users SET 
                 balance = balance + %s,
-                messages_today = messages_today + 1,
+                messages_today = %s,
+                last_daily_claim = %s,
                 last_message_at = %s
-                WHERE chat_id=%s AND user_id=%s""",
-                        (coins, now, str(chat_id), str(user_id)))
-
-            return coins
+                WHERE chat_id=%s AND user_id=%s
+                RETURNING *""",
+                        (coins, messages_today + 1, today, now, str(chat_id), str(user_id)))
+            updated = cur.fetchone()
+            return coins, updated
 
 
 def save_recent_message(chat_id, message_id, user_id):
@@ -356,6 +375,23 @@ def get_message_author(chat_id, message_id):
                         (str(chat_id), str(message_id)))
             result = cur.fetchone()
             return result["user_id"] if result else None
+
+
+def get_user_message_ids(chat_id, user_id, limit=100):
+    """ID последних известных боту сообщений пользователя (для удаления при кике)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT message_id FROM recent_messages
+                WHERE chat_id=%s AND user_id=%s ORDER BY id DESC LIMIT %s""",
+                        (str(chat_id), str(user_id), int(limit)))
+            return [row["message_id"] for row in cur.fetchall()]
+
+
+def clear_user_recent_messages(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM recent_messages WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
 
 
 def has_perm(chat_id, user_id, perm):
@@ -839,17 +875,26 @@ def draw_lottery(chat_id):
 
 
 # === ДОСТИЖЕНИЯ ===
-def check_achievements(chat_id, user_id):
+def check_achievements(chat_id, user_id, user=None):
     from config import ACHIEVEMENTS
-    user = get_user(chat_id, user_id)
+    if user is None:
+        user = get_user(chat_id, user_id)
     if not user: return []
 
     unlocked = set((user["achievements"] or "").split(",")) - {""}
     newly = []
+    pets_count = None
 
     for key, ach in ACHIEVEMENTS.items():
         if key in unlocked: continue
-        if check_achievement_condition(chat_id, user_id, key, user):
+        if key in ("pet_owner", "pet_collector"):
+            # один запрос на питомцев вместо двух на каждую проверку
+            if pets_count is None:
+                pets_count = len(get_user_pets(chat_id, user_id))
+            ok = pets_count >= (1 if key == "pet_owner" else 5)
+        else:
+            ok = check_achievement_condition(chat_id, user_id, key, user)
+        if ok:
             unlock_achievement(chat_id, user_id, key, ach)
             newly.append((key, ach))
 

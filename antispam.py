@@ -2,22 +2,27 @@
 
 Что ловит:
   • флуд — больше N сообщений за короткое окно (считаются и команды);
+  • массовый флуд — больше M сообщений за окно → немедленное удаление из чата;
   • повторы — одинаковые (после нормализации) сообщения несколько раз подряд;
   • спам-текст — «стены» из одинаковых символов/коротких повторов («аааа», «хахаха»);
   • ссылки — от пользователей с низким рангом.
 
 Нарушение: сообщение удаляется, пользователю добавляется страйк.
 Со 2-го страйка — автоматический мут с эскалацией: 10 мин → 1 ч → 6 ч → 24 ч.
+На kick_after_strikes-м страйке (или при массовом флуде) — удаление из чата.
 Страйки сгорают через 24 часа без нарушений.
 Владелец бота и модераторы (право mute_1h) не проверяются.
 Действующий мут: любые сообщения (включая команды) молча удаляются.
+
+Для экономии трафика строка пользователя кэшируется в памяти на несколько
+секунд (user_cache_ttl_sec), а кэш сбрасывается при ручных /мут и /размут.
 """
 import os
 import re
 import threading
 import time
 from collections import Counter, deque
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from config import ANTISPAM, RANKS
 from database import get_user, get_bot_owner, set_mute, add_spam_strike, parse_datetime
@@ -72,7 +77,27 @@ class AntiSpam:
         self._history = {}        # (chat_id, user_id) -> deque[(ts, text)]
         self._immune_cache = {}   # (chat_id, user_id) -> (is_immune, ts)
         self._owner_cache = {}    # chat_id -> (owner_id, ts)
+        self._user_cache = {}     # (chat_id, user_id) -> (user_row, ts)
         self.stats = {"deleted": 0, "muted": 0}
+
+    # ---- кэши (меньше запросов к БД на каждое сообщение) ----
+    def invalidate(self, chat_id, user_id):
+        """Сбросить кэш пользователя (после ручных /мут, /размут и т.п.)."""
+        key = (str(chat_id), str(user_id))
+        self._user_cache.pop(key, None)
+        self._immune_cache.pop(key, None)
+
+    def _cached_user(self, chat_id, user_id):
+        ttl = ANTISPAM.get("user_cache_ttl_sec", 20)
+        key = (chat_id, user_id)
+        now = time.time()
+        cached = self._user_cache.get(key)
+        if cached and now - cached[1] < ttl:
+            return cached[0]
+        user = get_user(chat_id, user_id)
+        if user:
+            self._user_cache[key] = (user, now)
+        return user
 
     def _owner_id(self, chat_id):
         now = time.time()
@@ -96,7 +121,9 @@ class AntiSpam:
 
     def check(self, chat_id, user_id, text, sender=None):
         """Проверяет сообщение. Возвращает None (всё ок) или словарь:
-        {"reason": ..., "announce": str|None}. При нарушении мут уже выставлен в БД."""
+        {"reason": ..., "announce": str|None, "kick": bool, "name": str}.
+        При нарушении мут уже выставлен в БД; при kick=True бот удалит
+        пользователя из чата (это делает bot.py)."""
         if not ANTISPAM.get("enabled", True):
             return None
         if sender and sender.get("is_bot"):
@@ -107,32 +134,54 @@ class AntiSpam:
             return None
         text = (text or "").strip()
 
-        user = get_user(chat_id, user_id)
+        user = self._cached_user(chat_id, user_id)
         if not user:
             return None
 
-        # Действующий мут: любые сообщения (включая команды) молча удаляются
+        now = time.time()
+        flood_window = ANTISPAM.get("flood_window_sec", 10)
+        flood_max = ANTISPAM.get("flood_max", 6)
+        flood_kick_max = ANTISPAM.get("flood_kick_max", 15)
+
+        # Действующий мут: любые сообщения (включая команды) молча удаляются.
+        # Если в муте продолжает спамить (>15 сообщений за 10 с) — удаляем из чата.
         mute_until = parse_datetime(user.get("mute_until"))
         if mute_until and mute_until > datetime.now():
+            with self._lock:
+                hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
+                hist.append((now, ""))
+                recent_n = sum(1 for (t, _) in hist if now - t <= flood_window)
+            if recent_n > flood_kick_max:
+                add_spam_strike(chat_id, user_id)
+                self._user_cache.pop((chat_id, user_id), None)
+                name = user.get("username") or f"ID:{user_id}"
+                return {
+                    "reason": "массовый флуд",
+                    "kick": True,
+                    "name": name,
+                    "announce": (f"🚫 **{name}** удалён из чата за массовый флуд — "
+                                 f"все его сообщения удалены (авто-антиспам)."),
+                }
             return {"reason": "muted", "announce": None}
 
         # Иммунитет: владелец бота и модераторы (право mute_1h)
         if self._is_immune(chat_id, user_id, user):
             return None
 
-        now = time.time()
         is_cmd = text.startswith("/")
-        flood_window = ANTISPAM.get("flood_window_sec", 10)
-        flood_max = ANTISPAM.get("flood_max", 6)
         dup_window = ANTISPAM.get("dup_window_sec", 60)
         dup_max = ANTISPAM.get("dup_max", 3)
         violation = None
+        severe = False
 
         with self._lock:
             hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
             hist.append((now, text))
             recent = [(t, tx) for (t, tx) in hist if now - t <= flood_window]
-            if len(recent) > flood_max:
+            if len(recent) > flood_kick_max:
+                violation = "массовый флуд"
+                severe = True
+            elif len(recent) > flood_max:
                 violation = "флуд"
             elif not is_cmd and text:
                 norm = normalize_text(text)
@@ -153,25 +202,43 @@ class AntiSpam:
         if not violation:
             return None
 
-        # Наказание: страйк и, начиная со 2-го, мут с эскалацией
+        # Наказание: страйк
         strikes = add_spam_strike(chat_id, user_id)
         self.stats["deleted"] += 1
+        name = user.get("username") or f"ID:{user_id}"
+        kick = severe or strikes >= ANTISPAM.get("kick_after_strikes", 5)
+        if kick:
+            # Удаление из чата (со всеми известными сообщениями) — делает bot.py
+            self._user_cache.pop((chat_id, user_id), None)
+            return {
+                "reason": violation,
+                "kick": True,
+                "name": name,
+                "announce": (f"🚫 **{name}** удалён из чата за {violation} — "
+                             f"все его сообщения удалены (авто-антиспам)."),
+            }
+
         mutes = ANTISPAM.get("strike_mutes", {})
         minutes = None
         if strikes >= 2 and mutes:
             max_key = max(mutes)
             minutes = mutes.get(strikes, mutes[max_key])
-            set_mute(chat_id, user_id, minutes / 60.0)
+            until = set_mute(chat_id, user_id, minutes / 60.0)
+            # обновляем кэш, чтобы мут сразу действовал
+            cached = self._user_cache.get((chat_id, user_id))
+            if cached:
+                u = dict(cached[0])
+                u["mute_until"] = until or (datetime.now() + timedelta(minutes=minutes))
+                self._user_cache[(chat_id, user_id)] = (u, cached[1])
             self.stats["muted"] += 1
 
-        name = user.get("username") or f"ID:{user_id}"
         if minutes:
             announce = (f"🚫 **{name}** получил мут на **{_fmt_duration(minutes)}** "
                         f"(авто-антиспам: {violation}).")
         else:
             announce = (f"⚠️ **{name}**, сообщение удалено: {violation}. "
                         f"Следующее нарушение — мут.")
-        return {"reason": violation, "announce": announce}
+        return {"reason": violation, "announce": announce, "kick": False, "name": name}
 
 
 antispam = AntiSpam()
