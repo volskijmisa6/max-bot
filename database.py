@@ -880,12 +880,19 @@ def check_achievement_condition(chat_id, user_id, key, user):
     if key == "decorator":
         return sum(1 for t in ["color", "frame", "title"] if user.get(f"decor_{t}")) >= 3
     if key == "rank_5":
-        from config import RANKS
-        return RANKS.index(next(r for r in RANKS if r["name"] == user["rank"])) >= 4
+        return _rank_index(user.get("rank")) >= 4
     if key == "rank_10":
-        from config import RANKS
-        return RANKS.index(next(r for r in RANKS if r["name"] == user["rank"])) >= 9
+        return _rank_index(user.get("rank")) >= 9
     return False
+
+
+def _rank_index(rank_name):
+    """Безопасный индекс ранга: неизвестный/пустой ранг из старых чатов не роняет бота."""
+    from config import RANKS
+    for i, r in enumerate(RANKS):
+        if r["name"] == rank_name:
+            return i
+    return -1
 
 
 def unlock_achievement(chat_id, user_id, key, ach):
