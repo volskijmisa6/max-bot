@@ -14,9 +14,7 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
                       cmd_rank_shop, cmd_rank_info, cmd_buy_rank, cmd_decor_shop,
-                      cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
-                      casino_bet_screen, casino_roulette_play, casino_dice_screen,
-                      casino_dice_guess, casino_slots_play)
+                      cmd_quiz, cmd_guess, cmd_knb, cmd_prediction)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
@@ -257,34 +255,6 @@ def webhook():
             elif text.startswith("/работа"):
                 reply = cmd_work_menu(chat_id, user_id)
 
-            elif text.startswith("/рулетка"):
-                parts = text.split()
-                if len(parts) >= 2:
-                    try:
-                        bet = int(parts[1])
-                        reply = casino_roulette_play(chat_id, user_id, bet)
-                    except:
-                        reply = "❌ Формат: `/рулетка <ставка>`"
-                else:
-                    reply = casino_bet_screen(chat_id, user_id, "roulette")
-            elif text.startswith("/кости"):
-                parts = text.split()
-                if len(parts) >= 3:
-                    try:
-                        bet = int(parts[1])
-                        guess = int(parts[2])
-                        reply = casino_dice_guess(chat_id, user_id, bet, guess)
-                    except:
-                        reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
-                elif len(parts) == 2:
-                    try:
-                        bet = int(parts[1])
-                        reply = casino_dice_screen(chat_id, user_id, bet)
-                    except:
-                        reply = "❌ Формат: `/кости <ставка> <число 1-6>`"
-                else:
-                    reply = casino_bet_screen(chat_id, user_id, "dice")
-
             elif text.startswith("/купить_питомца "):
                 try:
                     parts = text.split(maxsplit=2)
@@ -415,16 +385,6 @@ def webhook():
                 api_send(chat_id, who)
 
             # ===== 🎲 Развлечения =====
-            elif text.startswith("/слоты"):
-                parts = text.split()
-                if len(parts) >= 2:
-                    try:
-                        bet = int(parts[1])
-                        reply = casino_slots_play(chat_id, user_id, bet)
-                    except:
-                        reply = "❌ Формат: `/слоты <ставка>`"
-                else:
-                    reply = casino_bet_screen(chat_id, user_id, "slots")
             elif text.startswith("/викторина"):
                 reply = cmd_quiz(chat_id, user_id)
             elif text.startswith("/угадай"):
