@@ -1,7 +1,8 @@
 # Настройки экономики
 ECONOMY = {
     "message_coins": 1,
-    "invite_coins": 100,
+    "invite_coins": 500,
+    "invite_royalty_per_rank": 50,
 }
 
 # 15 Ролей
@@ -87,7 +88,7 @@ BOOSTS = {
 QUEST_POOL = [
     {"id": "msg10",   "desc": "Написать 10 сообщений",    "target": 10, "reward": 50},
     {"id": "msg50",   "desc": "Написать 50 сообщений",    "target": 50, "reward": 200},
-    {"id": "invite1", "desc": "Пригласить 1 друга",       "target": 1,  "reward": 150},
+    {"id": "invite1", "desc": "Пригласить 1 друга",       "target": 1,  "reward": 400},
     {"id": "work1",   "desc": "Сходить на работу",        "target": 1,  "reward": 100},
     {"id": "work3",   "desc": "Сходить на работу 3 раза", "target": 3,  "reward": 300},
     {"id": "gift1",   "desc": "Сделать подарок другу",    "target": 1,  "reward": 75},
@@ -136,9 +137,9 @@ ACHIEVEMENTS = {
     "rich_1k":       {"name": "Тысячник",            "desc": "Накопи 1000 монет",               "icon": "💎", "reward": 200},
     "rich_10k":      {"name": "Богач",               "desc": "Накопи 10000 монет",              "icon": "💎", "reward": 1000},
     "rich_100k":     {"name": "Магнат",              "desc": "Накопи 100000 монет",             "icon": "💎", "reward": 10000},
-    "first_invite":  {"name": "Социальный",          "desc": "Пригласи первого друга",          "icon": "🤝", "reward": 100},
-    "inviter_10":    {"name": "Рекрутер",            "desc": "Пригласи 10 друзей",              "icon": "🤝", "reward": 500},
-    "inviter_50":    {"name": "Вербовщик",           "desc": "Пригласи 50 друзей",              "icon": "🤝", "reward": 2500},
+    "first_invite":  {"name": "Социальный",          "desc": "Пригласи первого друга",          "icon": "🤝", "reward": 300},
+    "inviter_10":    {"name": "Рекрутер",            "desc": "Пригласи 10 друзей",              "icon": "🤝", "reward": 2000},
+    "inviter_50":    {"name": "Вербовщик",           "desc": "Пригласи 50 друзей",              "icon": "🤝", "reward": 10000},
     "streak_7":      {"name": "Неделька",            "desc": "Серия входов 7 дней",             "icon": "🔥", "reward": 200},
     "streak_30":     {"name": "Месяц без пропусков", "desc": "Серия входов 30 дней",            "icon": "🔥", "reward": 1000},
     "streak_100":    {"name": "Железная воля",       "desc": "Серия входов 100 дней",           "icon": "🔥", "reward": 5000},

@@ -807,13 +807,18 @@ def cmd_help(chat_id, user_id):
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
 
+    rank_bonus = ECONOMY.get('invite_royalty_per_rank', 0) * rank_data['id']
+    invite_line = f"🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет"
+    if rank_bonus:
+        invite_line += f" + **+{rank_bonus}** бонус за ранг ({rank_data['icon']} {rank_data['name']})"
+
     text = f"""📖 **Помощь**
 
 💰 **Заработок монет:**
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
-• 🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет
+• {invite_line}
 • 💼 Работа: от 30 до 250 монет
-• 📜 Квесты: 50-300 монет (×множитель ранга)
+• 📜 Квесты: 50-400 монет (×множитель ранга)
 • 🎰 Казино: рискни и выиграй!
 • 📦 Сундуки: случайные награды
 • 🐾 Питомцы: пассивный доход
@@ -1236,6 +1241,9 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
     inviter = touch_user(chat_id, str(inviter_id), inviter_username)
     if new_username: update_username(chat_id, str(new_id), new_username)
 
+    rank_data = get_rank_data(inviter["rank"])
+    invite_reward = ECONOMY["invite_coins"] + ECONOMY.get("invite_royalty_per_rank", 0) * rank_data["id"]
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM invites WHERE chat_id=%s AND inviter_id=%s AND invitee_id=%s",
@@ -1245,7 +1253,7 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
                         (str(chat_id), str(inviter_id), str(new_id)))
             cur.execute("""UPDATE users SET invites_total = invites_total + 1, balance = balance + %s
                 WHERE chat_id=%s AND user_id=%s RETURNING *""",
-                        (ECONOMY["invite_coins"], str(chat_id), str(inviter_id)))
+                        (invite_reward, str(chat_id), str(inviter_id)))
             inviter = cur.fetchone() or inviter
 
     inviter_name = get_user_name(inviter)
@@ -1254,12 +1262,12 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
     new_rank = check_and_promote_rank(chat_id, str(inviter_id), user=inviter)
 
     # Одно итоговое сообщение вместо 2–4 отдельных (экономия трафика API)
-    parts = [f"🎉 **Добро пожаловать!**\n\n🤝 **{inviter_name}** получил **+{ECONOMY['invite_coins']}** монет за приглашение!"]
+    parts = [f"🎉 **Добро пожаловать!**\n\n🤝 **{inviter_name}** получил **+{invite_reward}** монет за приглашение!"]
     parts += _achievement_lines(new_achs)
     if new_rank:
         parts.append(f"🎉 **{inviter_name}** повышен до {new_rank['icon']} **{new_rank['name']}**!")
     if inviter_name:
-        parts.append("💡 Зови друзей дальше — за каждого **+100 монет** и новый ранг!")
+        parts.append(f"💡 Зови друзей дальше — за каждого **+{invite_reward} монет** и новый ранг!")
 
     return "\n\n".join(parts)
 
