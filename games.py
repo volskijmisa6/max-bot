@@ -41,21 +41,44 @@ QUIZ_QUESTIONS = [
      "options": ["Атлантический", "Индийский", "Тихий", "Северный Ледовитый"], "correct": 2},
 ]
 
-_quizzes = {}  # chat_id -> {"id", "q", "answered", "created", "message_id"}
+_quizzes = {}  # chat_id -> {"id", "q", "answered", "created", "answered_by"}
+_quiz_cooldown = {}  # chat_id -> метка времени, раньше которой викторину не запустить
+_quiz_daily = {}  # (chat_id, user_id, дата) -> сколько наград за викторину уже получено
+
+# Анти-фарм: викторину нельзя запускать бесконечно — один вопрос на чат
+# и кулдаун между запусками (GAMES["quiz_cooldown_sec"], по умолчанию 3 мин).
+# Награду получает только тот, кто первым ответил правильно, и не больше
+# GAMES["quiz_daily_limit"] раз в день (по умолчанию 3).
+QUIZ_COOLDOWN = GAMES.get("quiz_cooldown_sec", 180)
 
 
 def start_quiz(chat_id):
-    """Начинает новую викторину в чате, возвращает (quiz_id, вопрос)."""
-    q = random.choice(QUIZ_QUESTIONS)
+    """Начинает новую викторину в чате.
+    Возвращает одно из:
+      (quiz_id, вопрос)              — вопрос задан;
+      (None, "active", остаток_сек)  — вопрос уже идёт;
+      (None, "cooldown", остаток_сек)— викторина на кулдауне."""
+    key = str(chat_id)
+    now = time.time()
     with _lock:
+        cur = _quizzes.get(key)
+        if cur and not cur["answered"] and now - cur["created"] < GAMES.get("quiz_ttl_sec", 180):
+            return None, "active", int(GAMES.get("quiz_ttl_sec", 180) - (now - cur["created"]))
+        ready_at = _quiz_cooldown.get(key, 0)
+        if now < ready_at:
+            return None, "cooldown", int(ready_at - now)
+        q = random.choice(QUIZ_QUESTIONS)
         quiz_id = int(time.time() * 1000) % 100000000
-        _quizzes[str(chat_id)] = {"id": quiz_id, "q": q, "answered": False, "created": time.time()}
-    return quiz_id, q
+        _quizzes[key] = {"id": quiz_id, "q": q, "answered": False, "created": now, "answered_by": None}
+        _quiz_cooldown[key] = now + QUIZ_COOLDOWN
+        return quiz_id, q
 
 
-def answer_quiz(chat_id, quiz_id, idx):
-    """Проверяет ответ. Возвращает (result, вопрос):
-    result = True (верно), False (неверно), None (викторина неактивна) + текст причины."""
+def answer_quiz(chat_id, quiz_id, idx, user_id=None):
+    """Проверяет ответ. Возвращает (result, вопрос|сообщение):
+    result = True (верно, награда этому user_id), "limit" (верно, но дневной
+    лимит наград исчерпан), False (неверно), None (викторина неактивна).
+    Правильный ответ засчитывается только первому ответившему и только один раз."""
     with _lock:
         cur = _quizzes.get(str(chat_id))
         if not cur or cur["id"] != quiz_id:
@@ -67,22 +90,68 @@ def answer_quiz(chat_id, quiz_id, idx):
             return None, "Время вышло — начни новую: /викторина"
         if idx == cur["q"]["correct"]:
             cur["answered"] = True
+            cur["answered_by"] = str(user_id) if user_id is not None else None
+            if user_id is not None:
+                day = time.strftime("%Y-%m-%d")
+                dkey = (str(chat_id), str(user_id), day)
+                limit = GAMES.get("quiz_daily_limit")
+                if limit is not None and _quiz_daily.get(dkey, 0) >= limit:
+                    return "limit", cur["q"]
+                _quiz_daily[dkey] = _quiz_daily.get(dkey, 0) + 1
             return True, cur["q"]
         return False, cur["q"]
 
 
+def quiz_active(chat_id):
+    """Есть ли в чате ещё не отвеченный вопрос (чтобы не плодить кнопки)."""
+    with _lock:
+        cur = _quizzes.get(str(chat_id))
+        if not cur or cur["answered"]:
+            return False
+        if time.time() - cur["created"] > GAMES.get("quiz_ttl_sec", 180):
+            _quizzes.pop(str(chat_id), None)
+            return False
+        return True
+
+
 # ---------- Угадай число ----------
 _guesses = {}  # chat_id -> {"number", "created", "started_by"}
+_guess_cooldown = {}  # chat_id -> метка времени, раньше которой новую игру не начать
+_guess_daily = {}  # (chat_id, дата) -> сколько игр с наградой уже было
+
+
+def _guess_cooldown_left(chat_id):
+    ready_at = _guess_cooldown.get(str(chat_id), 0)
+    return max(0, int(ready_at - time.time()))
 
 
 def start_guess(chat_id, user_id):
-    """Начинает игру. Возвращает (ok, число|None): ok=False — игра уже идёт."""
+    """Начинает игру. Возвращает:
+      (True, число)            — игра пошла (награда будет начислена за победу);
+      (False, "active", N)     — игра уже идёт;
+      (False, "cooldown", sec) — ещё рано (кулдаун на чат);
+      (False, "limit", None)   — дневной лимит игр в чате исчерпан.
+    Когда лимит наград на сегодня исчерпан, игра всё равно запускается,
+    но с пометкой reward=False — чтобы не платить бесконечно."""
+    key = str(chat_id)
+    now = time.time()
     with _lock:
-        cur = _guesses.get(str(chat_id))
-        if cur and time.time() - cur["created"] < GAMES.get("guess_ttl_min", 10) * 60:
-            return False, cur["number"]
+        cur = _guesses.get(key)
+        if cur and now - cur["created"] < GAMES.get("guess_ttl_min", 10) * 60:
+            return False, "active", int(GAMES.get("guess_ttl_min", 10) * 60 - (now - cur["created"]))
+        left = _guess_cooldown_left(key)
+        if left > 0:
+            return False, "cooldown", left
+        day = time.strftime("%Y-%m-%d")
+        limit = GAMES.get("guess_daily_limit")
+        reward = True
+        if limit is not None and _guess_daily.get((key, day), 0) >= limit:
+            reward = False
         number = random.randint(1, 100)
-        _guesses[str(chat_id)] = {"number": number, "created": time.time(), "started_by": str(user_id)}
+        _guesses[key] = {"number": number, "created": now, "started_by": str(user_id), "reward": reward}
+        _guess_cooldown[key] = now + GAMES.get("guess_cooldown_sec", 300)
+        if reward:
+            _guess_daily[(key, day)] = _guess_daily.get((key, day), 0) + 1
         return True, number
 
 
@@ -97,9 +166,16 @@ def guess_active(chat_id):
         return True
 
 
+def guess_reward_on(chat_id):
+    """Начисляется ли награда за победу в текущей игре (дневной лимит не исчерпан)."""
+    with _lock:
+        cur = _guesses.get(str(chat_id))
+        return bool(cur and cur.get("reward", True))
+
+
 def try_guess(chat_id, number):
     """Проверяет догадку. Возвращает None (игры нет) или dict:
-    {"status": "low"|"high"|"correct", "number": загаданное}."""
+    {"status": "low"|"high"|"correct", "number": загаданное, "reward": bool}."""
     with _lock:
         cur = _guesses.get(str(chat_id))
         if not cur:
@@ -110,7 +186,7 @@ def try_guess(chat_id, number):
         target = cur["number"]
         if number == target:
             _guesses.pop(str(chat_id), None)
-            return {"status": "correct", "number": target}
+            return {"status": "correct", "number": target, "reward": cur.get("reward", True)}
         return {"status": "low" if number < target else "high", "number": target}
 
 

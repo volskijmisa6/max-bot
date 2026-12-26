@@ -498,7 +498,7 @@ def cmd_roulette(chat_id, user_id, bet):
     if bet < CASINO["min_bet"]: return with_back(f"❌ Минимальная ставка: {CASINO['min_bet']} монет")
     if user["balance"] < bet: return with_back("❌ Недостаточно монет")
 
-    spend(chat_id, user_id, bet)
+    if not spend(chat_id, user_id, bet): return with_back("❌ Недостаточно монет")
     multiplier = random.choice(CASINO["roulette_multipliers"])
     winnings = bet * multiplier
 
@@ -525,7 +525,7 @@ def cmd_dice(chat_id, user_id, bet, guess):
     if user["balance"] < bet: return with_back("❌ Недостаточно монет")
     if guess < 1 or guess > 6: return with_back("❌ Число должно быть от 1 до 6")
 
-    spend(chat_id, user_id, bet)
+    if not spend(chat_id, user_id, bet): return with_back("❌ Недостаточно монет")
     dice = random.randint(1, 6)
 
     with get_conn() as conn:
@@ -1030,7 +1030,8 @@ def cmd_slots(chat_id, user_id, bet):
     user = get_user(chat_id, user_id)
     if not user or user["balance"] < bet: return with_back("❌ Недостаточно монет")
 
-    spend(chat_id, user_id, bet)
+    if not spend(chat_id, user_id, bet):
+        return with_back("❌ Недостаточно монет")
     symbols = GAMES["slot_symbols"]
     reels = [random.choice(symbols) for _ in range(3)]
     payouts = GAMES["slot_payouts"]
@@ -1055,8 +1056,21 @@ def cmd_slots(chat_id, user_id, bet):
     return with_back(f"🎰 **Слоты**\n\n{line}\n\n💸 Проигрыш: **-{bet}** монет")
 
 
+def _fmt_sec(sec):
+    sec = max(1, int(sec))
+    if sec < 60:
+        return f"{sec} сек"
+    return f"{sec // 60} мин"
+
+
 def cmd_quiz(chat_id, user_id):
-    quiz_id, q = games.start_quiz(chat_id)
+    res = games.start_quiz(chat_id)
+    if res[0] is None:
+        kind, left = res[1], res[2]
+        if kind == "active":
+            return with_back("🧠 Викторина уже идёт — успей ответить на вопрос выше!")
+        return with_back(f"⏳ Новая викторина будет доступна через {_fmt_sec(left)}.")
+    quiz_id, q = res
     text = (f"🧠 **Викторина!**\n\n{q['q']}\n\n"
             f"Кто первым ответит правильно — получит **+{GAMES['quiz_reward']}** монет!")
     buttons = []
@@ -1072,11 +1086,15 @@ def cmd_quiz_answer(chat_id, user_id, data):
         qid, idx = int(qid), int(idx)
     except Exception:
         return with_back("❓ Неизвестная команда")
-    result, info = games.answer_quiz(chat_id, qid, idx)
+    result, info = games.answer_quiz(chat_id, qid, idx, user_id=user_id)
     if result is None:
         return with_back(f"⌛ {info}")
     user = get_user(chat_id, user_id)
     name = get_user_name(user) if user else "Игрок"
+    if result == "limit":
+        return with_back(
+            f"🎉 **{name}** ответил правильно: **{info['options'][info['correct']]}**\n\n"
+            f"⏳ Но дневной лимит наград за викторину исчерпан — попробуй завтра.")
     if result:
         reward = GAMES["quiz_reward"]
         add_balance(chat_id, user_id, reward)
@@ -1087,15 +1105,23 @@ def cmd_quiz_answer(chat_id, user_id, data):
 
 
 def cmd_guess(chat_id, user_id):
-    ok, number = games.start_guess(chat_id, user_id)
-    if not ok:
-        return with_back(
-            f"🔢 Игра уже идёт! Я загадал число от 1 до 100.\n"
-            f"Кто угадает первым — получит **+{GAMES['guess_reward']}** монет.\n"
-            f"Просто напиши число в чат.")
+    res = games.start_guess(chat_id, user_id)
+    if not res[0]:
+        kind = res[1]
+        if kind == "active":
+            return with_back(
+                f"🔢 Игра уже идёт! Я загадал число от 1 до 100.\n"
+                f"Кто угадает первым — получит **+{GAMES['guess_reward']}** монет.\n"
+                f"Просто напиши число в чат.")
+        if kind == "cooldown":
+            return with_back(f"⏳ Следующая игра «Угадай число» через {_fmt_sec(res[2])}.")
+        return with_back("⏳ На сегодня игры «Угадай число» закончились — попробуй завтра!")
+    reward_note = f"кто угадает первым, получит **+{GAMES['guess_reward']}** монет!"
+    if not games.guess_reward_on(chat_id):
+        reward_note = "сегодня награды за игры закончились, но проверить себя можно!"
     return with_back(
         f"🔢 **Угадай число!**\n\nЯ загадал число от 1 до 100.\n"
-        f"Пиши варианты в чат — кто угадает первым, получит **+{GAMES['guess_reward']}** монет!\n"
+        f"Пиши варианты в чат — {reward_note}\n"
         f"⏳ Время: {GAMES['guess_ttl_min']} мин.")
 
 
@@ -1114,7 +1140,8 @@ def cmd_knb(chat_id, user_id, choice_raw, bet_str=None):
         user = get_user(chat_id, user_id)
         if not user or user["balance"] < bet:
             return with_back("❌ Недостаточно монет")
-        spend(chat_id, user_id, bet)
+        if not spend(chat_id, user_id, bet):
+            return with_back("❌ Недостаточно монет")
 
     bot_choice = random.choice(list(games.KNB_CHOICES.keys()))
     icons = games.KNB_CHOICES
@@ -1177,11 +1204,16 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
                 elif g["status"] == "high":
                     api_send_func(chat_id, f"⬇️ **{get_user_name(user)}**: меньше!")
                 else:
-                    reward = GAMES["guess_reward"]
-                    add_balance(chat_id, user_id, reward)
-                    api_send_func(chat_id,
-                                  f"🎯 **{get_user_name(user)}** угадал число **{g['number']}**! "
-                                  f"💰 Награда: **+{reward}** монет!")
+                    if g.get("reward", True):
+                        reward = GAMES["guess_reward"]
+                        add_balance(chat_id, user_id, reward)
+                        api_send_func(chat_id,
+                                      f"🎯 **{get_user_name(user)}** угадал число **{g['number']}**! "
+                                      f"💰 Награда: **+{reward}** монет!")
+                    else:
+                        api_send_func(chat_id,
+                                      f"🎯 **{get_user_name(user)}** угадал число **{g['number']}**! "
+                                      f"Но дневной лимит наград за игры исчерпан — завтра продолжим.")
                 return None
 
     # Уведомления объединяем в одно сообщение (меньше исходящих запросов)
