@@ -835,12 +835,12 @@ def cmd_help(chat_id, user_id):
 • `/достижения` — Твои ачивки
 • `/подарок <ID> <сумма>` — Подарить монеты
 • `/кто <ник>` — Найти игрока
-• `/рулетка <ставка>` — Казино рулетка
-• `/кости <ставка> <число>` — Казино кости
+• `/рулетка` — Казино рулетка (кнопки, выбери ставку)
+• `/кости` — Казино кости (кнопки, ставка + угадай число)
 • `/купить_питомца <тип> <имя>` — Купить питомца
 
 🎲 **Развлечения:**
-• `/слоты <ставка>` — Слоты (x4–x25)
+• `/слоты` — Слоты (x4–x25, кнопки, выбери ставку)
 • `/викторина` — Вопрос с вариантами ответа
 • `/угадай` — Угадай число от 1 до 100
 • `/кнб <камень|ножницы|бумага> [ставка]` — Камень-ножницы-бумага
@@ -1059,6 +1059,97 @@ def cmd_slots(chat_id, user_id, bet):
         add_balance(chat_id, user_id, bet)
         return with_back(f"🎰 **Слоты**\n\n{line}\n\n😐 Два одинаковых — ставка возвращена.")
     return with_back(f"🎰 **Слоты**\n\n{line}\n\n💸 Проигрыш: **-{bet}** монет")
+
+
+# ===== 🎰 Казино в кнопках =====
+
+def casino_bet_screen(chat_id, user_id, game):
+    """Экран выбора ставки для игры казино (inline-кнопки)."""
+    user = get_user(chat_id, user_id)
+    balance = user["balance"] if user else 0
+
+    if game == "roulette":
+        emoji, title, min_bet, prefix = "🎡", "Рулетка", CASINO["min_bet"], "casino_roulette_bet_"
+        rules = f"Мин. ставка: {min_bet} • множители x2/x3/x5"
+    elif game == "dice":
+        emoji, title, min_bet, prefix = "🎲", "Кости", CASINO["min_bet"], "casino_dice_bet_"
+        rules = f"Мин. ставка: {min_bet} • x6 за угаданное число"
+    else:  # slots
+        emoji, title, min_bet, prefix = "🎰", "Слоты", GAMES.get("slot_min_bet", 10), "casino_slots_bet_"
+        rules = f"Мин. ставка: {min_bet} • x4–x25"
+
+    text = (f"{emoji} **Казино — {title}**\n"
+            f"💰 Баланс: **{balance}** монет\n"
+            f"{rules}\n\n"
+            f"Выбери ставку:")
+
+    bets = [b for b in (10, 50, 100, 500, 1000) if b >= min_bet and b <= balance]
+    if not bets:
+        text += f"\n\n❌ Нужно минимум {min_bet} монет для ставки"
+        buttons = [[{"type": "callback", "text": "🔙 Казино", "payload": "casino_menu"}]]
+        return {"text": text, "buttons": buttons}
+
+    buttons = []
+    for i in range(0, len(bets), 2):
+        row = bets[i:i + 2]
+        buttons.append([
+            {"type": "callback", "text": f"{b} монет", "payload": f"{prefix}{b}"}
+            for b in row
+        ])
+    buttons.append([{"type": "callback", "text": "🔙 Казино", "payload": "casino_menu"}])
+    return {"text": text, "buttons": buttons}
+
+
+def _casino_result_screen(text, replay_payload):
+    """Оборачивает результат в карточку с кнопками «Ещё раз» и «Казино»."""
+    buttons = []
+    if text and not text.startswith("❌"):
+        buttons.append([{"type": "callback", "text": "🔁 Ещё раз", "payload": replay_payload}])
+    buttons.append([{"type": "callback", "text": "🔙 Казино", "payload": "casino_menu"}])
+    return {"text": text, "buttons": buttons}
+
+
+def casino_roulette_play(chat_id, user_id, bet):
+    result = cmd_roulette(chat_id, user_id, bet)
+    text = result.get("text") if isinstance(result, dict) else result
+    return _casino_result_screen(text, f"casino_roulette_bet_{bet}")
+
+
+def casino_dice_screen(chat_id, user_id, bet):
+    user = get_user(chat_id, user_id)
+    balance = user["balance"] if user else 0
+    text = (f"🎲 **Казино — Кости**\n"
+            f"🎰 Ставка: **{bet}** монет\n"
+            f"💰 Баланс: **{balance}** монет\n\n"
+            f"Угадай число (1–6):")
+
+    buttons = []
+    row = []
+    for n in range(1, 7):
+        row.append({"type": "callback", "text": str(n), "payload": f"casino_dice_guess_{bet}_{n}"})
+        if len(row) == 3:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([
+        {"type": "callback", "text": "🔁 Ставка", "payload": "casino_dice"},
+        {"type": "callback", "text": "🔙 Казино", "payload": "casino_menu"},
+    ])
+    return {"text": text, "buttons": buttons}
+
+
+def casino_dice_guess(chat_id, user_id, bet, guess):
+    result = cmd_dice(chat_id, user_id, bet, guess)
+    text = result.get("text") if isinstance(result, dict) else result
+    # «Ещё раз» возвращает к экрану угадывания с той же ставкой
+    return _casino_result_screen(text, f"casino_dice_bet_{bet}")
+
+
+def casino_slots_play(chat_id, user_id, bet):
+    result = cmd_slots(chat_id, user_id, bet)
+    text = result.get("text") if isinstance(result, dict) else result
+    return _casino_result_screen(text, f"casino_slots_bet_{bet}")
 
 
 def _fmt_sec(sec):
@@ -1314,11 +1405,26 @@ def handle_callback(chat_id, user_id, callback_data):
 
     # Казино
     if callback_data == "casino_roulette":
-        return with_back("🎡 Напиши: `/рулетка <ставка>`\nМинимум: 10 монет")
+        return casino_bet_screen(chat_id, user_id, "roulette")
     if callback_data == "casino_dice":
-        return with_back("🎲 Напиши: `/кости <ставка> <число 1-6>`\nУгадай число — выигрыш x6!")
+        return casino_bet_screen(chat_id, user_id, "dice")
     if callback_data == "casino_slots":
-        return with_back("🎰 Напиши: `/слоты <ставка>`\nТри одинаковых — выигрыш x4–x25!")
+        return casino_bet_screen(chat_id, user_id, "slots")
+    if callback_data.startswith("casino_roulette_bet_"):
+        bet = int(callback_data.replace("casino_roulette_bet_", ""))
+        return casino_roulette_play(chat_id, user_id, bet)
+    if callback_data.startswith("casino_dice_bet_"):
+        bet = int(callback_data.replace("casino_dice_bet_", ""))
+        return casino_dice_screen(chat_id, user_id, bet)
+    if callback_data.startswith("casino_dice_guess_"):
+        rest = callback_data.replace("casino_dice_guess_", "")
+        bet_str, guess_str = rest.rsplit("_", 1)
+        return casino_dice_guess(chat_id, user_id, int(bet_str), int(guess_str))
+    if callback_data.startswith("casino_slots_bet_"):
+        bet = int(callback_data.replace("casino_slots_bet_", ""))
+        return casino_slots_play(chat_id, user_id, bet)
+    if callback_data == "casino_menu":
+        return cmd_casino_menu(chat_id, user_id)
 
     # Викторина (ответ на вопрос с кнопками)
     if callback_data.startswith("quiz_"):
