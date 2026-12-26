@@ -18,6 +18,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       add_balance, spend, set_rank, save_recent_message,
                       buy_pet, update_quest_progress)
 from config import RANKS, PETS
+from antispam import antispam
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
 logger = logging.getLogger(__name__)
@@ -156,6 +157,16 @@ def webhook():
 
             if current_message_id:
                 save_recent_message(chat_id, current_message_id, user_id)
+
+            # 🛡 Антиспам: флуд, повторы, спам-текст, ссылки от новичков + действующий мут
+            if update_type == "message_created":
+                spam = antispam.check(chat_id, user_id, text, sender=sender)
+                if spam:
+                    if current_message_id:
+                        api_delete(chat_id, current_message_id)
+                    if spam.get("announce"):
+                        api_send(chat_id, spam["announce"])
+                    return jsonify({"ok": True})
 
             reply = None
 

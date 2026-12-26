@@ -112,6 +112,14 @@ def init_db():
                     date TEXT NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
+
+                CREATE TABLE IF NOT EXISTS spam_strikes (
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    strikes INTEGER DEFAULT 0,
+                    last_strike_at TIMESTAMP,
+                    PRIMARY KEY (chat_id, user_id)
+                );
             """)
 
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
@@ -191,6 +199,49 @@ def remove_mute(chat_id, user_id):
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET mute_until=NULL WHERE chat_id=%s AND user_id=%s",
                         (str(chat_id), str(user_id)))
+
+
+def add_spam_strike(chat_id, user_id):
+    """Увеличивает счётчик страйков за спам. Если прошло больше суток
+    без нарушений — начинает счёт заново. Возвращает новый счётчик."""
+    from config import ANTISPAM
+    now = datetime.now()
+    reset_hours = ANTISPAM.get("strike_reset_hours", 24)
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT strikes, last_strike_at FROM spam_strikes WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            if row is None:
+                strikes = 1
+                cur.execute("""INSERT INTO spam_strikes (chat_id, user_id, strikes, last_strike_at)
+                    VALUES (%s, %s, %s, %s)""",
+                            (str(chat_id), str(user_id), strikes, now))
+            else:
+                prev = row["strikes"] or 0
+                last = parse_datetime(row["last_strike_at"])
+                if last and (now - last).total_seconds() > reset_hours * 3600:
+                    prev = 0
+                strikes = prev + 1
+                cur.execute("""UPDATE spam_strikes SET strikes=%s, last_strike_at=%s
+                    WHERE chat_id=%s AND user_id=%s""",
+                            (strikes, now, str(chat_id), str(user_id)))
+            return strikes
+
+
+def reset_spam_strikes(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM spam_strikes WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+
+def get_spam_strikes(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT strikes, last_strike_at FROM spam_strikes WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            return cur.fetchone()
 
 
 def update_decor(chat_id, user_id, decor_type, decor_value):

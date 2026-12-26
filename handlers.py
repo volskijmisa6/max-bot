@@ -6,7 +6,8 @@ from database import (get_user, ensure_user, add_balance, spend, set_rank, set_m
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
-                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery)
+                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
+                      reset_spam_strikes)
 from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE)
 from datetime import datetime, timedelta
@@ -822,7 +823,10 @@ def cmd_help(chat_id, user_id):
 • `/кто <ник>` — Найти игрока
 • `/рулетка <ставка>` — Казино рулетка
 • `/кости <ставка> <число>` — Казино кости
-• `/купить_питомца <тип> <имя>` — Купить питомца"""
+• `/купить_питомца <тип> <имя>` — Купить питомца
+
+🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки от новичков
+автоматически удаляются; со 2-го нарушения — мут (10 мин → 1 ч → 6 ч → 24 ч)."""
 
     if has_perm(chat_id, user_id, "mute_1h"):
         text += """
@@ -883,6 +887,7 @@ def cmd_mute(chat_id, user_id, target_id, hours_str):
 def cmd_unmute(chat_id, user_id, target_id):
     if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
     remove_mute(chat_id, target_id)
+    reset_spam_strikes(chat_id, target_id)
     target_user = get_user(chat_id, target_id)
     if target_user:
         return f"✅ **{get_user_name(target_user)}** размучен."

@@ -1,0 +1,177 @@
+"""Железная защита от спама для чата MAX.
+
+Что ловит:
+  • флуд — больше N сообщений за короткое окно (считаются и команды);
+  • повторы — одинаковые (после нормализации) сообщения несколько раз подряд;
+  • спам-текст — «стены» из одинаковых символов/коротких повторов («аааа», «хахаха»);
+  • ссылки — от пользователей с низким рангом.
+
+Нарушение: сообщение удаляется, пользователю добавляется страйк.
+Со 2-го страйка — автоматический мут с эскалацией: 10 мин → 1 ч → 6 ч → 24 ч.
+Страйки сгорают через 24 часа без нарушений.
+Владелец бота и модераторы (право mute_1h) не проверяются.
+Действующий мут: любые сообщения (включая команды) молча удаляются.
+"""
+import os
+import re
+import threading
+import time
+from collections import Counter, deque
+from datetime import datetime
+
+from config import ANTISPAM, RANKS
+from database import get_user, get_bot_owner, set_mute, add_spam_strike, parse_datetime
+
+BOT_USER_ID = os.getenv("BOT_USER_ID", "627346903")
+
+_URL_RE = re.compile(r"(https?://|www\.|t\.me/|telegram\.me/|vk\.com/|\.ru/|\.com/)", re.IGNORECASE)
+_NON_WORD_RE = re.compile(r"[^\w\s]", re.UNICODE)
+_MULTI_SPACE_RE = re.compile(r"\s+")
+_REPEAT_CHAR_RE = re.compile(r"(.)\1+")
+
+
+def normalize_text(text):
+    """Нормализует текст для поиска повторов: нижний регистр, ё→е, без знаков,
+    пробелы схлопнуты, серии одинаковых символов сжаты в один."""
+    t = (text or "").lower().replace("ё", "е")
+    t = _NON_WORD_RE.sub(" ", t)
+    t = _MULTI_SPACE_RE.sub(" ", t).strip()
+    t = _REPEAT_CHAR_RE.sub(r"\1", t)
+    return t
+
+
+def is_repetitive(text):
+    """Похоже ли сообщение на спам-«стену» из повторов символов или коротких паттернов."""
+    s = _MULTI_SPACE_RE.sub("", (text or "").lower())
+    if len(s) < ANTISPAM.get("repeat_min_len", 10):
+        return False
+    top = Counter(s).most_common(1)[0][1]
+    if top / len(s) >= ANTISPAM.get("repeat_dominant", 0.45):
+        return True
+    for size in (1, 2, 3, 4):
+        if len(s) >= size * 3 and len(s) % size == 0:
+            unit = s[:size]
+            if unit * (len(s) // size) == s:
+                return True
+    return False
+
+
+def has_link(text):
+    return bool(_URL_RE.search(text or ""))
+
+
+def _fmt_duration(minutes):
+    if minutes < 60:
+        return f"{minutes} мин"
+    return f"{minutes // 60} ч"
+
+
+class AntiSpam:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._history = {}        # (chat_id, user_id) -> deque[(ts, text)]
+        self._immune_cache = {}   # (chat_id, user_id) -> (is_immune, ts)
+        self._owner_cache = {}    # chat_id -> (owner_id, ts)
+        self.stats = {"deleted": 0, "muted": 0}
+
+    def _owner_id(self, chat_id):
+        now = time.time()
+        cached = self._owner_cache.get(chat_id)
+        if cached and now - cached[1] < 60:
+            return cached[0]
+        owner = get_bot_owner(chat_id)
+        self._owner_cache[chat_id] = (owner, now)
+        return owner
+
+    def _is_immune(self, chat_id, user_id, user):
+        now = time.time()
+        cached = self._immune_cache.get((chat_id, user_id))
+        if cached and now - cached[1] < 120:
+            return cached[0]
+        rank_name = (user or {}).get("rank") or ""
+        rank_data = next((r for r in RANKS if r["name"] == rank_name), RANKS[0])
+        immune = ("mute_1h" in rank_data.get("perms", [])) or (self._owner_id(chat_id) == user_id)
+        self._immune_cache[(chat_id, user_id)] = (immune, now)
+        return immune
+
+    def check(self, chat_id, user_id, text, sender=None):
+        """Проверяет сообщение. Возвращает None (всё ок) или словарь:
+        {"reason": ..., "announce": str|None}. При нарушении мут уже выставлен в БД."""
+        if not ANTISPAM.get("enabled", True):
+            return None
+        if sender and sender.get("is_bot"):
+            return None
+        chat_id = str(chat_id)
+        user_id = str(user_id)
+        if user_id == BOT_USER_ID:
+            return None
+        text = (text or "").strip()
+
+        user = get_user(chat_id, user_id)
+        if not user:
+            return None
+
+        # Действующий мут: любые сообщения (включая команды) молча удаляются
+        mute_until = parse_datetime(user.get("mute_until"))
+        if mute_until and mute_until > datetime.now():
+            return {"reason": "muted", "announce": None}
+
+        # Иммунитет: владелец бота и модераторы (право mute_1h)
+        if self._is_immune(chat_id, user_id, user):
+            return None
+
+        now = time.time()
+        is_cmd = text.startswith("/")
+        flood_window = ANTISPAM.get("flood_window_sec", 10)
+        flood_max = ANTISPAM.get("flood_max", 6)
+        dup_window = ANTISPAM.get("dup_window_sec", 60)
+        dup_max = ANTISPAM.get("dup_max", 3)
+        violation = None
+
+        with self._lock:
+            hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
+            hist.append((now, text))
+            recent = [(t, tx) for (t, tx) in hist if now - t <= flood_window]
+            if len(recent) > flood_max:
+                violation = "флуд"
+            elif not is_cmd and text:
+                norm = normalize_text(text)
+                if norm and 2 <= len(norm) <= 300:
+                    same = sum(
+                        1 for (t, tx) in hist
+                        if now - t <= dup_window and normalize_text(tx) == norm
+                    )
+                    if same >= dup_max:
+                        violation = "повтор сообщений"
+                if not violation and is_repetitive(text):
+                    violation = "спам-текст"
+                if not violation and has_link(text):
+                    rank_data = next((r for r in RANKS if r["name"] == (user.get("rank") or "")), RANKS[0])
+                    if rank_data.get("id", 0) < ANTISPAM.get("link_min_rank_id", 3):
+                        violation = "ссылка от новичка"
+
+        if not violation:
+            return None
+
+        # Наказание: страйк и, начиная со 2-го, мут с эскалацией
+        strikes = add_spam_strike(chat_id, user_id)
+        self.stats["deleted"] += 1
+        mutes = ANTISPAM.get("strike_mutes", {})
+        minutes = None
+        if strikes >= 2 and mutes:
+            max_key = max(mutes)
+            minutes = mutes.get(strikes, mutes[max_key])
+            set_mute(chat_id, user_id, minutes / 60.0)
+            self.stats["muted"] += 1
+
+        name = user.get("username") or f"ID:{user_id}"
+        if minutes:
+            announce = (f"🚫 **{name}** получил мут на **{_fmt_duration(minutes)}** "
+                        f"(авто-антиспам: {violation}).")
+        else:
+            announce = (f"⚠️ **{name}**, сообщение удалено: {violation}. "
+                        f"Следующее нарушение — мут.")
+        return {"reason": violation, "announce": announce}
+
+
+antispam = AntiSpam()
