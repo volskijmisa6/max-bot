@@ -13,7 +13,8 @@ from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_who_reply, cmd_statistics, on_message, on_invite, handle_callback,
-                      cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_duel, cmd_my_rank, cmd_channel_bonus,
+                      cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
+                      cmd_duel, cmd_my_rank, cmd_channel_bonus,
                       cmd_channel,
                       cmd_gift, cmd_top, cmd_achievements,
                       cmd_pet_buy, cmd_transfer_owner,
@@ -172,6 +173,44 @@ def api_remove_member(chat_id, user_id, block=True):
     except Exception as e:
         logger.error(f"[KICK] Ошибка удаления участника {user_id}: {e}")
         return False
+
+
+def api_add_member(chat_id, user_id):
+    """Возвращает участника в чат (разбан): POST /chats/{chatId}/members."""
+    url = f"https://platform-api2.max.ru/chats/{chat_id}/members"
+    headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
+    payload = {"user_ids": [str(user_id)]}
+    try:
+        r = _api_session().post(url, json=payload, headers=headers, timeout=10)
+        ok = False
+        try:
+            body = r.json()
+            failed = body.get("failed_user_ids") or []
+            ok = r.status_code == 200 and body.get("success") in (True, "true") and not failed
+        except Exception:
+            pass
+        logger.info(f"[UNBAN] Добавление участника {user_id} в {chat_id}: {r.status_code} {r.text[:200]}")
+        return ok
+    except Exception as e:
+        logger.error(f"[UNBAN] Ошибка добавления участника {user_id}: {e}")
+        return False
+
+
+def unban_user(chat_id, user_id, name=None, announce=None):
+    """Снимает бан: возвращает пользователя в чат. Запускается в фоновом потоке."""
+    ok = api_add_member(chat_id, user_id)
+    if ok:
+        try:
+            reset_spam_strikes(chat_id, user_id)
+        except Exception as e:
+            logger.error(f"[UNBAN] Ошибка сброса страйков: {e}")
+        if announce:
+            api_send(chat_id, announce)
+    else:
+        api_send(chat_id,
+                 f"⚠️ Не удалось вернуть **{name or user_id}** в чат автоматически. "
+                 f"Если он всё ещё заблокирован — разблокируй его вручную в настройках чата "
+                 f"(«Заблокированные участники»).")
 
 
 def kick_spammer(chat_id, user_id, name=None, announce=None):
@@ -561,6 +600,29 @@ def _process_update(data):
                             api_send(chat_id, result)
                     else:
                         api_send(chat_id, "❌ Ответь на сообщение + `/бан` или `/бан <ID>`")
+                reply = None
+
+            elif text.startswith("/разбан"):
+                reply_message_id = None
+                link = message.get("link")
+                if link and link.get("type") == "reply":
+                    reply_message_id = link.get("message", {}).get("mid")
+                if reply_message_id:
+                    result = cmd_reply_unban(chat_id, user_id, reply_message_id)
+                else:
+                    args = text.split(maxsplit=1)
+                    if len(args) > 1:
+                        result = cmd_unban(chat_id, user_id, args[1].strip())
+                    else:
+                        result = "❌ Формат: `/разбан <ID>` (или ответь на сообщение)"
+                if isinstance(result, dict):
+                    threading.Thread(
+                        target=unban_user,
+                        args=(chat_id, result["target_id"], result["target_name"], result["text"]),
+                        daemon=True,
+                    ).start()
+                else:
+                    api_send(chat_id, result)
                 reply = None
 
             elif text.startswith("/дуэль"):

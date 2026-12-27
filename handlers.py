@@ -773,6 +773,7 @@ def cmd_help(chat_id, user_id):
 👮 **Модераторы:**
 • Ответь на сообщение + `/мут` — мут на 1 час
 • Ответь на сообщение + `/бан` — удалить из чата с запретом возврата
+• Ответь на сообщение + `/разбан` или `/разбан <ID>` — вернуть в чат (снять бан)
 • `/мут <ID> <часы>` — ручной мут
 • `/размут <ID>` — снять мут"""
 
@@ -918,6 +919,28 @@ def cmd_ban(chat_id, moderator_id, target_id):
         "target_id": target_id,
         "target_name": name,
     }
+
+
+def cmd_unban(chat_id, moderator_id, target_id):
+    if not has_perm(chat_id, moderator_id, "mute_1h"):
+        return "❌ Нет прав!"
+    target_user = get_user(chat_id, target_id)
+    moderator = get_user(chat_id, moderator_id)
+    name = get_user_name(target_user) if target_user else f"ID:{target_id}"
+    return {
+        "text": f"✅ **{name}** разбанен — снова может писать в чат.\n👮 Модератор: **{get_user_name(moderator)}**",
+        "target_id": str(target_id),
+        "target_name": name,
+    }
+
+
+def cmd_reply_unban(chat_id, moderator_id, reply_message_id):
+    if not has_perm(chat_id, moderator_id, "mute_1h"):
+        return "❌ Нет прав!"
+    target_id = get_message_author(chat_id, reply_message_id)
+    if not target_id:
+        return "❌ Не удалось найти автора сообщения"
+    return cmd_unban(chat_id, moderator_id, target_id)
 
 
 def cmd_my_rank(chat_id, user_id):
