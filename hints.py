@@ -78,8 +78,8 @@ def hourly_promo_buttons():
     ]
 
 
-def start_hourly_promo(chat_id, api_send, interval_seconds=3600):
-    """Фоновый поток: раз в час шлёт в чат сообщение о возможностях бота, приглашениях и канале."""
+def start_hourly_promo(chat_id, api_send, interval_seconds=1800):
+    """Фоновый поток: каждые 30 минут шлёт в чат сообщение о возможностях бота, приглашениях и канале."""
     def run():
         while True:
             time.sleep(interval_seconds)
@@ -89,4 +89,4 @@ def start_hourly_promo(chat_id, api_send, interval_seconds=3600):
                 logger.error(f"[HOURLY] Ошибка: {e}")
 
     threading.Thread(target=run, daemon=True, name="hourly-promo").start()
-    logger.info(f"[HOURLY] Часовое сообщение запущено (интервал {interval_seconds} с)")
+    logger.info(f"[HOURLY] Рассылка запущена (интервал {interval_seconds} с)")
