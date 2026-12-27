@@ -28,7 +28,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
-                      grant_daily_channel_bonus)
+                      grant_daily_channel_bonus, get_message_author)
 from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
 from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
@@ -118,12 +118,16 @@ def api_delete(chat_id, message_id, timeout=3):
 
 
 # ===== ⚡ Очередь мгновенного удаления сообщений =====
-# Удаление стартует сразу в отдельном воркере параллельно с обработкой события —
-# вебхук не ждёт сети. При неудаче (429/таймаут) — фоновые повторы через таймер,
-# не блокирующие остальные удаления.
+# Удаление сообщений замьюченных — приоритет №1:
+#  • первая попытка делается сразу в потоке вебхука (fast_delete_now);
+#  • при неудаче (429/таймаут) — очередь повторов с масштабируемым пулом воркеров:
+#    очередь растёт — добавляем потоки вплоть до DELETE_MAX_WORKERS.
 _delete_queue = queue.Queue()
-DELETE_WORKERS = 4
-DELETE_MAX_ATTEMPTS = 5
+DELETE_WORKERS = 8
+DELETE_MAX_WORKERS = 32
+DELETE_MAX_ATTEMPTS = 8
+_delete_workers_lock = threading.Lock()
+_delete_workers_started = 0
 
 
 def _delete_worker():
@@ -132,7 +136,7 @@ def _delete_worker():
         try:
             if not api_delete(chat_id, message_id) and attempt < DELETE_MAX_ATTEMPTS:
                 timer = threading.Timer(
-                    0.25 * attempt,
+                    0.15 * attempt,
                     _delete_queue.put,
                     args=((chat_id, message_id, attempt + 1),),
                 )
@@ -144,14 +148,40 @@ def _delete_worker():
             _delete_queue.task_done()
 
 
-for _ in range(DELETE_WORKERS):
-    threading.Thread(target=_delete_worker, daemon=True, name="delete-worker").start()
+def _start_delete_workers(count):
+    global _delete_workers_started
+    with _delete_workers_lock:
+        for _ in range(count):
+            if _delete_workers_started >= DELETE_MAX_WORKERS:
+                break
+            threading.Thread(target=_delete_worker, daemon=True, name="delete-worker").start()
+            _delete_workers_started += 1
+
+
+_start_delete_workers(DELETE_WORKERS)
 
 
 def enqueue_delete(chat_id, message_id):
-    """Поставить сообщение на немедленное удаление (не блокирует вызывающий поток)."""
-    if message_id:
-        _delete_queue.put((chat_id, message_id, 1))
+    """Поставить сообщение на немедленное удаление (не блокирует вызывающий поток).
+    Если очередь растёт — пул воркеров автоматически расширяется (до DELETE_MAX_WORKERS)."""
+    if not message_id:
+        return
+    _delete_queue.put((chat_id, message_id, 1))
+    pending = _delete_queue.qsize()
+    if pending > _delete_workers_started and _delete_workers_started < DELETE_MAX_WORKERS:
+        _start_delete_workers(min(DELETE_MAX_WORKERS - _delete_workers_started,
+                                  pending - _delete_workers_started))
+
+
+def fast_delete_now(chat_id, message_id):
+    """Максимально приоритетное удаление: пробуем удалить прямо сейчас (без очереди),
+    а при неудаче ставим в очередь повторов."""
+    if not message_id:
+        return False
+    if api_delete(chat_id, message_id):
+        return True
+    enqueue_delete(chat_id, message_id)
+    return False
 
 
 def api_remove_member(chat_id, user_id, block=True):
@@ -293,7 +323,7 @@ def webhook():
         logger.info(f"[WEBHOOK] Processing: {update_type}, User: {sender_id}, Text: {text[:30]}")
 
         # ⚡ Мгновенный путь для замьюченного: проверка только по памяти (без БД)
-        # и удаление сразу в фоновом воркере. Вебхук отвечает 200 немедленно.
+        # и удаление сразу же в потоке вебхука (при неудаче — очередь повторов).
         if update_type == "message_created" and sender_id and msg_mid is not None:
             chat_id = data.get("message", {}).get("recipient", {}).get("chat_id")
             if chat_id and antispam.is_muted_fast(chat_id, sender_id):
@@ -301,7 +331,8 @@ def webhook():
                 spam = antispam.check(chat_id, sender_id, text.strip(), sender=sender,
                                       attachments=msg_data.get("attachments"))
                 if spam:
-                    enqueue_delete(chat_id, msg_mid)
+                    # Приоритет №1: удаляем сообщение немедленно
+                    fast_delete_now(chat_id, msg_mid)
                     if spam.get("kick"):
                         username = sender.get("name") or sender.get("username") or "Пользователь"
                         threading.Thread(
@@ -320,6 +351,22 @@ def webhook():
 
 
 _update_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="update")
+
+
+def _get_reply_mid(message):
+    """mid сообщения, на которое ответили (или None)."""
+    link = (message or {}).get("link")
+    if link and link.get("type") == "reply":
+        return link.get("message", {}).get("mid")
+    return None
+
+
+def _reply_target_id(chat_id, message):
+    """ID автора сообщения, на которое ответили (или None)."""
+    reply_mid = _get_reply_mid(message)
+    if not reply_mid:
+        return None
+    return get_message_author(chat_id, reply_mid)
 
 
 def _process_update(data):
@@ -368,7 +415,7 @@ def _process_update(data):
                                       attachments=body.get("attachments"))
                 if spam:
                     if current_message_id:
-                        enqueue_delete(chat_id, current_message_id)
+                        fast_delete_now(chat_id, current_message_id)
                     if spam.get("kick"):
                         # злостный спамер: удалить все сообщения и выгнать из чата (в фоне)
                         threading.Thread(
@@ -485,22 +532,26 @@ def _process_update(data):
                         api_send(chat_id, reply)
                     reply = None
 
-            elif text.startswith("/размут "):
+            elif text.startswith("/размут"):
                 args = text.split(maxsplit=1)
-                if len(args) > 1:
-                    reply = cmd_unmute(chat_id, user_id, args[1].strip())
+                target_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if target_id:
+                    reply = cmd_unmute(chat_id, user_id, target_id)
                     if reply: api_send(chat_id, reply)
                     reply = None
+                else:
+                    api_send(chat_id, "❌ Формат: `/размут <ID>` или ответь на сообщение + `/размут`")
 
             elif text.startswith("/передать_владельца"):
                 args = text.split(maxsplit=1)
-                if len(args) > 1:
-                    new_owner_id = args[1].strip()
+                new_owner_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if new_owner_id:
                     reply = cmd_transfer_owner(chat_id, user_id, new_owner_id)
                     if reply: api_send(chat_id, reply)
                     reply = None
                 else:
-                    api_send(chat_id, "❌ Формат: `/передать_владельца <ID>`")
+                    api_send(chat_id,
+                             "❌ Формат: `/передать_владельца <ID>` или ответь на сообщение + `/передать_владельца`")
 
             elif text.startswith("/назначить_владельца"):
                 current_owner = get_bot_owner(chat_id)
@@ -509,49 +560,71 @@ def _process_update(data):
                 else:
                     set_bot_owner(chat_id, user_id)
                     api_send(chat_id, "✅ Теперь ты владелец!")
-            elif text.startswith("/выдать "):
-                if not is_bot_owner(user_id, chat_id):
-                    api_send(chat_id, "❌ Только владелец!")
-                else:
-                    try:
-                        parts = text.split()
-                        target_id = parts[1]
-                        amount = int(parts[2])
-                        add_balance(chat_id, target_id, amount)
-                        target = get_user(chat_id, target_id)
-                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** получил **{amount}** монет")
-                    except:
-                        api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>`")
-            elif text.startswith("/забрать "):
-                if not is_bot_owner(user_id, chat_id):
-                    api_send(chat_id, "❌ Только владелец!")
-                else:
-                    try:
-                        parts = text.split()
-                        target_id = parts[1]
-                        amount = int(parts[2])
-                        add_balance(chat_id, target_id, -amount)
-                        target = get_user(chat_id, target_id)
-                        api_send(chat_id, f"🚫 У **{target.get('username') or target_id}** изъято **{amount}** монет")
-                    except:
-                        api_send(chat_id, "❌ Формат: `/забрать <ID> <сумма>`")
-            elif text.startswith("/назначить "):
+            elif text.startswith("/выдать"):
                 if not is_bot_owner(user_id, chat_id):
                     api_send(chat_id, "❌ Только владелец!")
                 else:
                     try:
                         parts = text.split(maxsplit=2)
-                        target_id = parts[1]
-                        rank_name = parts[2]
-                        valid_ranks = [r["name"] for r in RANKS]
-                        if rank_name in valid_ranks:
-                            set_rank(chat_id, target_id, rank_name)
-                            target = get_user(chat_id, target_id)
-                            api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
+                        if len(parts) >= 3:
+                            target_id = parts[1].strip()
+                            amount = int(parts[2])
+                        elif len(parts) == 2:
+                            target_id = _reply_target_id(chat_id, message)
+                            amount = int(parts[1])
+                            if not target_id:
+                                raise ValueError
                         else:
-                            api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
+                            raise ValueError
+                        add_balance(chat_id, target_id, amount)
+                        target = get_user(chat_id, target_id)
+                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** получил **{amount}** монет")
                     except:
-                        api_send(chat_id, "❌ Формат: `/назначить <ID> <роль>`")
+                        api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`")
+            elif text.startswith("/забрать"):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    try:
+                        parts = text.split(maxsplit=2)
+                        if len(parts) >= 3:
+                            target_id = parts[1].strip()
+                            amount = int(parts[2])
+                        elif len(parts) == 2:
+                            target_id = _reply_target_id(chat_id, message)
+                            amount = int(parts[1])
+                            if not target_id:
+                                raise ValueError
+                        else:
+                            raise ValueError
+                        add_balance(chat_id, target_id, -amount)
+                        target = get_user(chat_id, target_id)
+                        api_send(chat_id, f"🚫 У **{target.get('username') or target_id}** изъято **{amount}** монет")
+                    except:
+                        api_send(chat_id, "❌ Формат: `/забрать <ID> <сумма>` или ответь на сообщение + `/забрать <сумма>`")
+            elif text.startswith("/назначить"):
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
+                else:
+                    args_text = text[len("/назначить"):].strip()
+                    valid_ranks = [r["name"] for r in RANKS]
+                    target_id, rank_name = None, None
+                    if args_text in valid_ranks:
+                        # ответ на сообщение + /назначить <роль>
+                        target_id, rank_name = _reply_target_id(chat_id, message), args_text
+                    else:
+                        parts = args_text.split(maxsplit=1)
+                        if len(parts) == 2:
+                            target_id, rank_name = parts[0].strip(), parts[1].strip()
+                    if not target_id:
+                        api_send(chat_id,
+                                 "❌ Формат: `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>`")
+                    elif rank_name in valid_ranks:
+                        set_rank(chat_id, target_id, rank_name)
+                        target = get_user(chat_id, target_id)
+                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
+                    else:
+                        api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
             elif text.startswith("/статистика"):
                 if not is_bot_owner(user_id, chat_id):
                     api_send(chat_id, "❌ Только владелец!")
