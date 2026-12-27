@@ -967,8 +967,9 @@ def cmd_my_rank(chat_id, user_id):
         span = max(1, nxt["min_invites"] - rank_data["min_invites"])
         done = min(span, max(0, invites - rank_data["min_invites"]))
         pct = int(done * 100 / span)
-        filled = int(round(done * 10 / span))
-        bar = "▰" * filled + "▱" * (10 - filled)
+        filled = max(0, min(10, int(round(done * 10 / span))))
+        # Эмодзи-квадраты вместо «▰/▱» — те символы в клиенте MAX не отображаются
+        bar = "🟩" * filled + "⬜" * (10 - filled)
         text += (f"\n📈 До следующего ранга {nxt['icon']} **{nxt['name']}**:\n"
                  f"{bar} {pct}%\nОсталось пригласить: **{need}** (нужно {nxt['min_invites']})\n"
                  f"🎁 Бонусы ранга: +{nxt['daily_coins']} монет/день, множитель работы x{nxt['work_multiplier']}")
