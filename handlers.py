@@ -103,7 +103,6 @@ def cmd_start(chat_id, user_id, username):
 
     buttons = [
         [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
-        [{"type": "callback", "text": "🛍 Магазин", "payload": "shop"}],
         [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
         [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
         [{"type": "callback", "text": "🎰 Казино", "payload": "casino_menu"}],
@@ -188,7 +187,7 @@ def cmd_rank_shop(chat_id, user_id):
 
         buttons.append([{"type": "callback", "text": f"{rank['name']} — {status}", "payload": f"rank_info_{rank_id}"}])
 
-    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "shop"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
     return {"text": text, "buttons": buttons}
 
 
