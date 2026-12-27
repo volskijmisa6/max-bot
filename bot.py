@@ -16,7 +16,7 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
                       cmd_duel, cmd_my_rank, cmd_channel_bonus,
                       cmd_channel,
-                      cmd_gift, cmd_top, cmd_achievements,
+                      cmd_gift, cmd_gift_reply, cmd_top, cmd_achievements,
                       cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
                       cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
@@ -440,14 +440,25 @@ def _process_update(data):
                 except:
                     reply = "❌ Формат: `/купить_питомца <тип> [имя]`"
 
-            elif text.startswith("/подарок "):
-                try:
-                    parts = text.split()
-                    target_id = parts[1]
-                    amount = int(parts[2])
-                    reply = cmd_gift(chat_id, user_id, target_id, amount)
-                except:
-                    reply = "❌ Формат: `/подарок <ID> <сумма>`"
+            elif text.startswith("/подарок"):
+                reply_message_id = None
+                link = message.get("link")
+                if link and link.get("type") == "reply":
+                    reply_message_id = link.get("message", {}).get("mid")
+                if reply_message_id:
+                    args = text.split(maxsplit=1)
+                    if len(args) > 1:
+                        reply = cmd_gift_reply(chat_id, user_id, reply_message_id, args[1].strip())
+                    else:
+                        reply = "❌ Формат: ответь на сообщение + `/подарок <сумма>`"
+                else:
+                    try:
+                        parts = text.split()
+                        target_id = parts[1]
+                        amount = int(parts[2])
+                        reply = cmd_gift(chat_id, user_id, target_id, amount)
+                    except:
+                        reply = "❌ Формат: `/подарок <ID> <сумма>` или ответь на сообщение + `/подарок <сумма>`"
 
             elif text.startswith("/мут"):
                 reply_message_id = None

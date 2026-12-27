@@ -663,6 +663,14 @@ def cmd_gift(chat_id, user_id, target_id, amount):
     return with_back(f"🎁 Ты подарил **{amount}** монет пользователю **{get_user_name(target)}**!")
 
 
+def cmd_gift_reply(chat_id, user_id, reply_message_id, amount):
+    """Подарок в ответ на сообщение: получатель определяется по автору сообщения."""
+    target_id = get_message_author(chat_id, reply_message_id)
+    if not target_id:
+        return with_back("❌ Не удалось найти автора сообщения")
+    return cmd_gift(chat_id, user_id, target_id, amount)
+
+
 def cmd_top(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -745,7 +753,7 @@ def cmd_help(chat_id, user_id):
 • `/квесты` — Ежедневные задания
 • `/топ` — Рейтинг игроков
 • `/достижения` — Твои ачивки
-• `/подарок <ID> <сумма>` — Подарить монеты
+• `/подарок <ID> <сумма>` — Подарить монеты (или ответь на сообщение + `/подарок <сумма>`)
 • `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
 • `/рулетка` — Казино рулетка (кнопки, выбери ставку)
 • `/кости` — Казино кости (кнопки, ставка + угадай число)
