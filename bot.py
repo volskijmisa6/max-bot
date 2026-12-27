@@ -21,11 +21,13 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
-                      casino_dice_guess, casino_slots_play, CHANNEL_URL)
+                      casino_dice_guess, casino_slots_play, CHANNEL_URL, CHANNEL_BONUS,
+                      on_channel_subscribe, on_channel_unsubscribe)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
-                      get_user_message_ids, clear_user_recent_messages, reset_spam_strikes)
+                      get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
+                      grant_daily_channel_bonus)
 from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
 from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
@@ -610,15 +612,30 @@ def _process_update(data):
             new_user = data.get("user", {})
             new_id = new_user.get("user_id")
             new_username = new_user.get("name") or new_user.get("username")
-            inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
-            inviter_username = inviter.get("username") if inviter else None
+            if data.get("is_channel") and new_id:
+                # Пользователь подписался на канал (бот — админ канала): засчитываем подписку
+                main_chat = os.getenv("MAIN_CHAT_ID", "-81561236299954")
+                announce = on_channel_subscribe(main_chat, str(new_id))
+                if announce:
+                    api_send(main_chat, announce)
+            else:
+                inviter = get_user(str(chat_id), str(inviter_id)) if inviter_id else None
+                inviter_username = inviter.get("username") if inviter else None
 
-            if inviter_id and new_id and chat_id:
-                msg = on_invite(str(chat_id), str(inviter_id), str(new_id),
-                                inviter_username=inviter_username, new_username=new_username,
-                                api_send_func=api_send)
-                if msg:
-                    api_send(str(chat_id), msg)
+                if inviter_id and new_id and chat_id:
+                    msg = on_invite(str(chat_id), str(inviter_id), str(new_id),
+                                    inviter_username=inviter_username, new_username=new_username,
+                                    api_send_func=api_send)
+                    if msg:
+                        api_send(str(chat_id), msg)
+
+        elif update_type == "user_removed":
+            if data.get("is_channel"):
+                removed_user = data.get("user", {})
+                removed_id = removed_user.get("user_id")
+                if removed_id:
+                    main_chat = os.getenv("MAIN_CHAT_ID", "-81561236299954")
+                    on_channel_unsubscribe(main_chat, str(removed_id))
 
         if reply:
             if isinstance(reply, dict):
@@ -632,6 +649,18 @@ def _process_update(data):
         logger.error(f"[UPDATE] EXCEPTION: {e}", exc_info=True)
 
 
+def channel_bonus_daily_loop(interval_seconds=60):
+    """Фоновый поток: раз в минуту начисляет 500 монет подписчикам канала, кому ещё не выдано за сегодня."""
+    while True:
+        try:
+            granted = grant_daily_channel_bonus(CHANNEL_BONUS)
+            if granted:
+                logger.info(f"[CHANNEL] Ежедневный бонус +{CHANNEL_BONUS} начислен подписчикам: {granted}")
+        except Exception as e:
+            logger.error(f"[CHANNEL] Ошибка автоначисления: {e}")
+        time.sleep(interval_seconds)
+
+
 # Ненавязчивые подсказки участникам про приглашение друзей (фоновый поток)
 try:
     start_hint_loop(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
@@ -643,6 +672,12 @@ try:
     start_hourly_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
 except Exception as e:
     logger.error(f"[HOURLY] Не удалось запустить часовую рассылку: {e}")
+
+# Ежедневное автоначисление 500 монет подписчикам канала (фоновый поток)
+try:
+    threading.Thread(target=channel_bonus_daily_loop, daemon=True, name="channel-bonus-daily").start()
+except Exception as e:
+    logger.error(f"[CHANNEL] Не удалось запустить автоначисление: {e}")
 
 
 if __name__ == "__main__":

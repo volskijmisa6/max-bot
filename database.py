@@ -123,6 +123,8 @@ def init_db():
             """)
 
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_subscribed BOOLEAN DEFAULT FALSE")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_first_bonus BOOLEAN DEFAULT FALSE")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
 
 
@@ -203,6 +205,46 @@ def claim_channel_bonus(chat_id, user_id, amount=500):
                   AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
                         (amount, today, str(chat_id), str(user_id), today))
             return cur.rowcount > 0
+
+
+def subscribe_channel(chat_id, user_id, first_bonus=1000):
+    """Отметить подписку на канал и выдать разовый бонус за первую подписку.
+    Возвращает (first_time, first_bonus_granted)."""
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET channel_subscribed = TRUE
+                WHERE chat_id=%s AND user_id=%s
+                  AND (channel_subscribed IS NULL OR channel_subscribed = FALSE)""",
+                        (str(chat_id), str(user_id)))
+            first_time = cur.rowcount > 0
+            cur.execute("""UPDATE users SET balance = balance + %s, channel_first_bonus = TRUE,
+                                   channel_bonus_date = %s
+                WHERE chat_id=%s AND user_id=%s
+                  AND (channel_first_bonus IS NULL OR channel_first_bonus = FALSE)""",
+                        (first_bonus, today, str(chat_id), str(user_id)))
+            return first_time, cur.rowcount > 0
+
+
+def unsubscribe_channel(chat_id, user_id):
+    """Снять отметку подписки на канал (ежедневные 500 перестанут начисляться)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET channel_subscribed = FALSE WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+
+
+def grant_daily_channel_bonus(amount=500):
+    """Автоматически начисляет ежедневный бонус всем подписанным на канал (не чаще раза в день).
+    Возвращает число пользователей, которым начислено."""
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s
+                WHERE channel_subscribed = TRUE
+                  AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
+                        (amount, today, today))
+            return cur.rowcount
 
 
 def set_rank(chat_id, user_id, rank_name):
