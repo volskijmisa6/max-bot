@@ -96,9 +96,9 @@ def cmd_start(chat_id, user_id, username):
     hint = invite_hint_for(user)
     if hint:
         text += f"\n\n{hint}"
-
-    text += (f"\n\n➕ **Добавляй участников в чат!** За каждого приглашённого — "
-             f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
+    else:
+        text += (f"\n\n➕ **Добавляй участников в чат!** За каждого приглашённого — "
+                 f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
 
     buttons = [
         [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
