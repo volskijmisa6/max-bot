@@ -78,6 +78,7 @@ class AntiSpam:
         self._immune_cache = {}   # (chat_id, user_id) -> (is_immune, ts)
         self._owner_cache = {}    # chat_id -> (owner_id, ts)
         self._user_cache = {}     # (chat_id, user_id) -> (user_row, ts)
+        self._muted_until = {}    # (chat_id, user_id) -> (until_datetime, display_name) — быстрый путь без БД
         self.stats = {"deleted": 0, "muted": 0}
 
     # ---- кэши (меньше запросов к БД на каждое сообщение) ----
@@ -86,6 +87,34 @@ class AntiSpam:
         key = (str(chat_id), str(user_id))
         self._user_cache.pop(key, None)
         self._immune_cache.pop(key, None)
+        self._muted_until.pop(key, None)
+
+    def mark_muted(self, chat_id, user_id, until, name=None):
+        """Запомнить мут в памяти: сообщения замьюченного удаляются без запроса к БД."""
+        if until:
+            self._muted_until[(str(chat_id), str(user_id))] = (until, name or f"ID:{user_id}")
+
+    def _muted_result(self, chat_id, user_id, now, display_name):
+        """Сообщение от замьюченного: сигнал удалить (и кик при массовом флуде)."""
+        flood_window = ANTISPAM.get("flood_window_sec", 10)
+        flood_kick_max = ANTISPAM.get("flood_kick_max", 15)
+        with self._lock:
+            hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
+            hist.append((now, ""))
+            recent_n = sum(1 for (t, _) in hist if now - t <= flood_window)
+        if recent_n > flood_kick_max:
+            add_spam_strike(chat_id, user_id)
+            self._user_cache.pop((chat_id, user_id), None)
+            self._muted_until.pop((chat_id, user_id), None)
+            name = display_name or f"ID:{user_id}"
+            return {
+                "reason": "массовый флуд",
+                "kick": True,
+                "name": name,
+                "announce": (f"🚫 **{name}** удалён из чата за массовый флуд — "
+                             f"все его сообщения удалены (авто-антиспам)."),
+            }
+        return {"reason": "muted", "announce": None}
 
     def _cached_user(self, chat_id, user_id):
         ttl = ANTISPAM.get("user_cache_ttl_sec", 20)
@@ -133,12 +162,20 @@ class AntiSpam:
         if user_id == BOT_USER_ID:
             return None
         text = (text or "").strip()
+        key = (chat_id, user_id)
+        now = time.time()
+
+        # ⚡ Быстрый путь: если мут уже известен в памяти — ни одного запроса к БД.
+        muted = self._muted_until.get(key)
+        if muted:
+            if muted[0] > datetime.now():
+                return self._muted_result(chat_id, user_id, now, muted[1])
+            self._muted_until.pop(key, None)
 
         user = self._cached_user(chat_id, user_id)
         if not user:
             return None
 
-        now = time.time()
         flood_window = ANTISPAM.get("flood_window_sec", 10)
         flood_max = ANTISPAM.get("flood_max", 6)
         flood_kick_max = ANTISPAM.get("flood_kick_max", 15)
@@ -147,22 +184,9 @@ class AntiSpam:
         # Если в муте продолжает спамить (>15 сообщений за 10 с) — удаляем из чата.
         mute_until = parse_datetime(user.get("mute_until"))
         if mute_until and mute_until > datetime.now():
-            with self._lock:
-                hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
-                hist.append((now, ""))
-                recent_n = sum(1 for (t, _) in hist if now - t <= flood_window)
-            if recent_n > flood_kick_max:
-                add_spam_strike(chat_id, user_id)
-                self._user_cache.pop((chat_id, user_id), None)
-                name = user.get("username") or f"ID:{user_id}"
-                return {
-                    "reason": "массовый флуд",
-                    "kick": True,
-                    "name": name,
-                    "announce": (f"🚫 **{name}** удалён из чата за массовый флуд — "
-                                 f"все его сообщения удалены (авто-антиспам)."),
-                }
-            return {"reason": "muted", "announce": None}
+            name = user.get("username") or f"ID:{user_id}"
+            self._muted_until[key] = (mute_until, name)
+            return self._muted_result(chat_id, user_id, now, name)
 
         # Иммунитет: владелец бота и модераторы (право mute_1h)
         if self._is_immune(chat_id, user_id, user):
@@ -224,7 +248,8 @@ class AntiSpam:
             max_key = max(mutes)
             minutes = mutes.get(strikes, mutes[max_key])
             until = set_mute(chat_id, user_id, minutes / 60.0)
-            # обновляем кэш, чтобы мут сразу действовал
+            # обновляем кэш, чтобы мут сразу действовал (и без БД)
+            self._muted_until[key] = (until or (datetime.now() + timedelta(minutes=minutes)), name)
             cached = self._user_cache.get((chat_id, user_id))
             if cached:
                 u = dict(cached[0])

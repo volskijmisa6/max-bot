@@ -799,6 +799,7 @@ def cmd_reply_mute(chat_id, moderator_id, reply_message_id):
     if not target_user: return "❌ Пользователь не найден"
     until = set_mute(chat_id, target_id, 1)
     antispam.invalidate(chat_id, target_id)
+    antispam.mark_muted(chat_id, target_id, until, get_user_name(target_user))
     moderator = get_user(chat_id, moderator_id)
     return {
         "text": f"🚫 **{get_user_name(target_user)}** получил мут на **1 час** (до {until.strftime('%H:%M')}).\n👮 Модератор: **{get_user_name(moderator)}**",
@@ -820,6 +821,7 @@ def cmd_mute(chat_id, user_id, target_id, hours_str):
     if not target_user: return "❌ Пользователь не найден"
     until = set_mute(chat_id, target_id, hours)
     antispam.invalidate(chat_id, target_id)
+    antispam.mark_muted(chat_id, target_id, until, get_user_name(target_user))
     return f"🚫 **{get_user_name(target_user)}** в муте до **{until.strftime('%H:%M %d.%m')}** ({hours}ч)"
 
 

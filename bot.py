@@ -80,19 +80,32 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
         logger.error(f"[API] Ошибка: {e}")
 
 
-def api_delete(chat_id, message_id):
+def api_delete(chat_id, message_id, timeout=5):
     if not message_id: return False
     api_url = "https://platform-api2.max.ru/messages"
     params = {"message_id": str(message_id)}
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
     try:
-        response = requests.delete(api_url, params=params, headers=headers, timeout=10, verify=False)
+        response = requests.delete(api_url, params=params, headers=headers, timeout=timeout, verify=False)
         if response.status_code == 200:
             return response.json().get("success") is True
+        logger.warning(f"[API DELETE] {message_id}: статус {response.status_code} {response.text[:150]}")
         return False
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
         return False
+
+
+def quick_delete(chat_id, message_id, attempts=3):
+    """Максимально быстрое удаление сообщения: первая попытка сразу, при неудаче — короткие повторы."""
+    if not message_id:
+        return False
+    for i in range(attempts):
+        if api_delete(chat_id, message_id):
+            return True
+        if i < attempts - 1:
+            time.sleep(0.15 if i == 0 else 0.35)
+    return False
 
 
 def api_remove_member(chat_id, user_id, block=True):
@@ -143,7 +156,8 @@ def kick_spammer(chat_id, user_id, name=None, announce=None):
     else:
         # Не хватило прав администратора — хотя бы мут на 24 часа
         try:
-            set_mute(chat_id, user_id, 24)
+            until = set_mute(chat_id, user_id, 24)
+            antispam.mark_muted(chat_id, user_id, until, name or f"ID:{user_id}")
         except Exception as e:
             logger.error(f"[KICK] Не удалось выдать мут: {e}")
         api_send(chat_id,
@@ -164,10 +178,13 @@ def webhook():
         msg_data = data.get("message", {}).get("body", {})
         sender_id = data.get("message", {}).get("sender", {}).get("user_id")
         text = msg_data.get("text", "")
+        msg_mid = msg_data.get("mid") or msg_data.get("message_id")
 
-        # Ключ: тип_события + ID_юзера + текст + округленное время (чтобы не зависеть от миллисекунд)
+        # Ключ: тип_события + ID_юзера + ID_сообщения (или текст) + округленное время.
+        # ID сообщения обязателен: иначе два одинаковых сообщения подряд (например,
+        # от замьюченного) склеиваются, и второе не удаляется.
         timestamp_bucket = int(time.time() / 2)  # Группируем по 2 секунды
-        request_key = f"{update_type}:{sender_id}:{text}:{timestamp_bucket}"
+        request_key = f"{update_type}:{sender_id}:{msg_mid or text}:{timestamp_bucket}"
 
         # Проверяем, не обрабатывали ли мы этот запрос недавно
         if request_key in recent_requests:
@@ -220,15 +237,13 @@ def webhook():
             if not user_id or not chat_id:
                 return jsonify({"ok": True})
 
-            if current_message_id:
-                save_recent_message(chat_id, current_message_id, user_id)
-
-            # 🛡 Антиспам: флуд, повторы, спам-текст, ссылки от новичков + действующий мут
+            # 🛡 Антиспам — ДО любых запросов в БД (save_recent_message и т.п.),
+            # чтобы сообщения замьюченных удалялись максимально быстро.
             if update_type == "message_created":
                 spam = antispam.check(chat_id, user_id, text, sender=sender)
                 if spam:
                     if current_message_id:
-                        api_delete(chat_id, current_message_id)
+                        quick_delete(chat_id, current_message_id)
                     if spam.get("kick"):
                         # злостный спамер: удалить все сообщения и выгнать из чата (в фоне)
                         threading.Thread(
@@ -239,6 +254,9 @@ def webhook():
                     elif spam.get("announce"):
                         api_send(chat_id, spam["announce"])
                     return jsonify({"ok": True})
+
+            if current_message_id:
+                save_recent_message(chat_id, current_message_id, user_id)
 
             reply = None
 
