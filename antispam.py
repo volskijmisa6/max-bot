@@ -4,8 +4,11 @@
   • флуд — больше N сообщений за короткое окно (считаются и команды);
   • массовый флуд — больше M сообщений за окно → немедленное удаление из чата;
   • повторы — одинаковые (после нормализации) сообщения несколько раз подряд;
-  • спам-текст — «стены» из одинаковых символов/коротких повторов («аааа», «хахаха»);
+  • спам-текст — «стены» из одинаковых символов/коротких повторов («аааааа», «ыыыыыы»);
+  • стикерный спам — много стикеров подряд → мут сразу, без ожидания 2-го страйка;
   • ссылки — от пользователей с низким рангом.
+
+Смех («ахаха», «хахаха», «хихи», «лол», «ржу») не считается спамом.
 
 Нарушение: сообщение удаляется, пользователю добавляется страйк.
 Со 2-го страйка — автоматический мут с эскалацией: 10 мин → 1 ч → 6 ч → 24 ч.
@@ -33,6 +36,33 @@ _URL_RE = re.compile(r"(https?://|www\.|t\.me/|telegram\.me/|vk\.com/|\.ru/|\.co
 _NON_WORD_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _MULTI_SPACE_RE = re.compile(r"\s+")
 _REPEAT_CHAR_RE = re.compile(r"(.)\1+")
+
+# Смех: слова-смешки и «слоговый» смех из букв а/х/е/и/о/у («ахахаха», «хаха», «хихи», «хехе»)
+_LAUGH_WORDS = {"лол", "лолл", "lol", "кек", "ржу", "ору", "рофл", "rofl", "лмао", "lmao", "азаза", "заза", "хайп"}
+_LAUGH_TOKEN_RE = re.compile(r"^[ахеиоуa]+$")
+
+
+def is_laughter(text):
+    """Похоже ли сообщение на смех («ахаха», «хахаха», «хихи», «лол», «ржу» и т.п.).
+    Такой текст не считается «спам-текстом» и повтором сообщений."""
+    words = re.findall(r"[a-zа-яё]+", (text or "").lower())
+    if not words:
+        return False
+    for w in words:
+        if w in _LAUGH_WORDS:
+            continue
+        core = w.lstrip("п")  # «пхаха» → «хаха»
+        if len(core) < 2 or "х" not in core or not _LAUGH_TOKEN_RE.match(core):
+            return False
+    return True
+
+
+def _has_sticker(attachments):
+    """Есть ли среди вложений сообщения стикер (MAX: {"type": "sticker", ...})."""
+    for a in attachments or []:
+        if isinstance(a, dict) and str(a.get("type", "")).lower() == "sticker":
+            return True
+    return False
 
 
 def normalize_text(text):
@@ -79,6 +109,7 @@ class AntiSpam:
         self._owner_cache = {}    # chat_id -> (owner_id, ts)
         self._user_cache = {}     # (chat_id, user_id) -> (user_row, ts)
         self._muted_until = {}    # (chat_id, user_id) -> (until_datetime, display_name) — быстрый путь без БД
+        self._sticker_streak = {} # (chat_id, user_id) -> deque[ts] — стикеры подряд (сбрасывается не-стикером)
         self.stats = {"deleted": 0, "muted": 0}
 
     # ---- кэши (меньше запросов к БД на каждое сообщение) ----
@@ -93,6 +124,16 @@ class AntiSpam:
         """Запомнить мут в памяти: сообщения замьюченного удаляются без запроса к БД."""
         if until:
             self._muted_until[(str(chat_id), str(user_id))] = (until, name or f"ID:{user_id}")
+
+    def is_muted_fast(self, chat_id, user_id):
+        """Мгновенная проверка мута только по памяти (без запроса к БД)."""
+        key = (str(chat_id), str(user_id))
+        muted = self._muted_until.get(key)
+        if muted:
+            if muted[0] > datetime.now():
+                return True
+            self._muted_until.pop(key, None)
+        return False
 
     def _muted_result(self, chat_id, user_id, now, display_name):
         """Сообщение от замьюченного: сигнал удалить (и кик при массовом флуде)."""
@@ -148,7 +189,7 @@ class AntiSpam:
         self._immune_cache[(chat_id, user_id)] = (immune, now)
         return immune
 
-    def check(self, chat_id, user_id, text, sender=None):
+    def check(self, chat_id, user_id, text, sender=None, attachments=None):
         """Проверяет сообщение. Возвращает None (всё ок) или словарь:
         {"reason": ..., "announce": str|None, "kick": bool, "name": str}.
         При нарушении мут уже выставлен в БД; при kick=True бот удалит
@@ -193,6 +234,7 @@ class AntiSpam:
             return None
 
         is_cmd = text.startswith("/")
+        is_sticker = _has_sticker(attachments)
         dup_window = ANTISPAM.get("dup_window_sec", 60)
         dup_max = ANTISPAM.get("dup_max", 3)
         violation = None
@@ -202,21 +244,34 @@ class AntiSpam:
             hist = self._history.setdefault((chat_id, user_id), deque(maxlen=80))
             hist.append((now, text))
             recent = [(t, tx) for (t, tx) in hist if now - t <= flood_window]
+
+            # Стикеры подряд: серия сбрасывается любым сообщением без стикера
+            streak = self._sticker_streak.setdefault((chat_id, user_id), deque(maxlen=60))
+            if is_sticker:
+                streak.append(now)
+            else:
+                streak.clear()
+            sticker_window = ANTISPAM.get("sticker_window_sec", 30)
+            sticker_recent = sum(1 for t in streak if now - t <= sticker_window)
+
+            laugh = is_laughter(text)
             if len(recent) > flood_kick_max:
                 violation = "массовый флуд"
                 severe = True
             elif len(recent) > flood_max:
                 violation = "флуд"
+            elif sticker_recent >= ANTISPAM.get("sticker_max", 5):
+                violation = "спам стикерами"
             elif not is_cmd and text:
                 norm = normalize_text(text)
-                if norm and 2 <= len(norm) <= 300:
+                if norm and 2 <= len(norm) <= 300 and not laugh:
                     same = sum(
                         1 for (t, tx) in hist
                         if now - t <= dup_window and normalize_text(tx) == norm
                     )
                     if same >= dup_max:
                         violation = "повтор сообщений"
-                if not violation and is_repetitive(text):
+                if not violation and not laugh and is_repetitive(text):
                     violation = "спам-текст"
                 if not violation and has_link(text):
                     rank_data = next((r for r in RANKS if r["name"] == (user.get("rank") or "")), RANKS[0])
@@ -244,9 +299,14 @@ class AntiSpam:
 
         mutes = ANTISPAM.get("strike_mutes", {})
         minutes = None
-        if strikes >= 2 and mutes:
+        if violation == "спам стикерами":
+            # Стикерный спам — мут сразу, без ожидания второго страйка
+            escalated = mutes.get(strikes, 0) if (strikes >= 2 and mutes) else 0
+            minutes = max(ANTISPAM.get("sticker_mute_minutes", 60), escalated)
+        elif strikes >= 2 and mutes:
             max_key = max(mutes)
             minutes = mutes.get(strikes, mutes[max_key])
+        if minutes:
             until = set_mute(chat_id, user_id, minutes / 60.0)
             # обновляем кэш, чтобы мут сразу действовал (и без БД)
             self._muted_until[key] = (until or (datetime.now() + timedelta(minutes=minutes)), name)

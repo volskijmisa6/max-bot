@@ -5,7 +5,10 @@ import requests
 import urllib3
 import time
 import hashlib
+import queue
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
+from requests.adapters import HTTPAdapter
 from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
@@ -25,7 +28,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes)
 from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
-from hints import start_hint_loop, start_hourly_promo
+from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
 import threading
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
@@ -48,6 +51,21 @@ app = Flask(__name__)
 logger.info("[INIT] Инициализация БД...")
 init_db()
 logger.info("[INIT] БД готова!")
+
+# Постоянное HTTP-соединение (keep-alive) на поток: не тратим TLS-рукопожатие на каждый запрос
+_api_local = threading.local()
+
+
+def _api_session():
+    sess = getattr(_api_local, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        sess.verify = False
+        adapter = HTTPAdapter(pool_connections=8, pool_maxsize=32)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        _api_local.session = sess
+    return sess
 
 
 def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_to_mid=None):
@@ -74,19 +92,19 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
             payload["attachments"] = [{"type": "inline_keyboard", "payload": {"buttons": buttons}}]
 
     try:
-        response = requests.post(api_url, params=params, json=payload, headers=headers, timeout=10, verify=False)
+        response = _api_session().post(api_url, params=params, json=payload, headers=headers, timeout=10)
         logger.info(f"[API] Статус: {response.status_code}")
     except Exception as e:
         logger.error(f"[API] Ошибка: {e}")
 
 
-def api_delete(chat_id, message_id, timeout=5):
+def api_delete(chat_id, message_id, timeout=3):
     if not message_id: return False
     api_url = "https://platform-api2.max.ru/messages"
     params = {"message_id": str(message_id)}
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
     try:
-        response = requests.delete(api_url, params=params, headers=headers, timeout=timeout, verify=False)
+        response = _api_session().delete(api_url, params=params, headers=headers, timeout=timeout)
         if response.status_code == 200:
             return response.json().get("success") is True
         logger.warning(f"[API DELETE] {message_id}: статус {response.status_code} {response.text[:150]}")
@@ -96,16 +114,41 @@ def api_delete(chat_id, message_id, timeout=5):
         return False
 
 
-def quick_delete(chat_id, message_id, attempts=3):
-    """Максимально быстрое удаление сообщения: первая попытка сразу, при неудаче — короткие повторы."""
-    if not message_id:
-        return False
-    for i in range(attempts):
-        if api_delete(chat_id, message_id):
-            return True
-        if i < attempts - 1:
-            time.sleep(0.15 if i == 0 else 0.35)
-    return False
+# ===== ⚡ Очередь мгновенного удаления сообщений =====
+# Удаление стартует сразу в отдельном воркере параллельно с обработкой события —
+# вебхук не ждёт сети. При неудаче (429/таймаут) — фоновые повторы через таймер,
+# не блокирующие остальные удаления.
+_delete_queue = queue.Queue()
+DELETE_WORKERS = 4
+DELETE_MAX_ATTEMPTS = 5
+
+
+def _delete_worker():
+    while True:
+        chat_id, message_id, attempt = _delete_queue.get()
+        try:
+            if not api_delete(chat_id, message_id) and attempt < DELETE_MAX_ATTEMPTS:
+                timer = threading.Timer(
+                    0.25 * attempt,
+                    _delete_queue.put,
+                    args=((chat_id, message_id, attempt + 1),),
+                )
+                timer.daemon = True
+                timer.start()
+        except Exception as e:
+            logger.error(f"[DELETE WORKER] Ошибка: {e}")
+        finally:
+            _delete_queue.task_done()
+
+
+for _ in range(DELETE_WORKERS):
+    threading.Thread(target=_delete_worker, daemon=True, name="delete-worker").start()
+
+
+def enqueue_delete(chat_id, message_id):
+    """Поставить сообщение на немедленное удаление (не блокирует вызывающий поток)."""
+    if message_id:
+        _delete_queue.put((chat_id, message_id, 1))
 
 
 def api_remove_member(chat_id, user_id, block=True):
@@ -116,7 +159,7 @@ def api_remove_member(chat_id, user_id, block=True):
         params["block"] = "true"
     headers = {"Authorization": MAX_API_TOKEN}
     try:
-        r = requests.delete(url, params=params, headers=headers, timeout=10, verify=False)
+        r = _api_session().delete(url, params=params, headers=headers, timeout=10)
         ok = False
         try:
             ok = r.status_code == 200 and r.json().get("success") in (True, "true")
@@ -166,15 +209,19 @@ def kick_spammer(chat_id, user_id, name=None, announce=None):
                  f"Выдан мут на 24 часа.")
 
 
+@app.route("/health", methods=["GET"])
+def health():
+    return jsonify({"ok": True})
+
+
 @app.route("/webhook", methods=["POST"])
 def webhook():
+    """Отвечаем MAX 200 OK сразу: MAX не ждёт нашей БД/ответов и присылает следующее событие без задержки."""
     try:
         data = request.get_json(force=True)
         update_type = data.get("update_type")
-        reply = None
 
         # Создаем уникальный ключ запроса для защиты от дублей
-        # Используем комбинацию типа события, ID пользователя и времени
         msg_data = data.get("message", {}).get("body", {})
         sender_id = data.get("message", {}).get("sender", {}).get("user_id")
         text = msg_data.get("text", "")
@@ -204,6 +251,42 @@ def webhook():
 
         logger.info(f"[WEBHOOK] Processing: {update_type}, User: {sender_id}, Text: {text[:30]}")
 
+        # ⚡ Мгновенный путь для замьюченного: проверка только по памяти (без БД)
+        # и удаление сразу в фоновом воркере. Вебхук отвечает 200 немедленно.
+        if update_type == "message_created" and sender_id and msg_mid is not None:
+            chat_id = data.get("message", {}).get("recipient", {}).get("chat_id")
+            if chat_id and antispam.is_muted_fast(chat_id, sender_id):
+                sender = data.get("message", {}).get("sender", {}) or {}
+                spam = antispam.check(chat_id, sender_id, text.strip(), sender=sender,
+                                      attachments=msg_data.get("attachments"))
+                if spam:
+                    enqueue_delete(chat_id, msg_mid)
+                    if spam.get("kick"):
+                        username = sender.get("name") or sender.get("username") or "Пользователь"
+                        threading.Thread(
+                            target=kick_spammer,
+                            args=(chat_id, sender_id, spam.get("name") or username, spam.get("announce")),
+                            daemon=True,
+                        ).start()
+                    return jsonify({"ok": True})
+
+        # Вся остальная обработка (антиспам для обычных, БД, команды, ответы) — в фоне.
+        _update_pool.submit(_process_update, data)
+        return jsonify({"ok": True})
+    except Exception as e:
+        logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)
+        return jsonify({"ok": False, "error": str(e)})
+
+
+_update_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="update")
+
+
+def _process_update(data):
+    """Обработка события в фоне — вебхук к этому моменту уже ответил MAX 200 OK."""
+    try:
+        update_type = data.get("update_type")
+        reply = None
+
         if update_type == "message_callback":
             callback = data.get("callback", {})
             callback_data = callback.get("payload", "")
@@ -220,7 +303,7 @@ def webhook():
                         api_send(chat_id, reply["text"], buttons=reply.get("buttons"), callback_id=callback_id)
                     else:
                         api_send(chat_id, reply, callback_id=callback_id)
-            return jsonify({"ok": True})
+            return
 
         if update_type in ["message_created", "bot_started"]:
             message = data.get("message", {})
@@ -235,15 +318,16 @@ def webhook():
             current_message_id = body.get("mid") or body.get("message_id")
 
             if not user_id or not chat_id:
-                return jsonify({"ok": True})
+                return
 
-            # 🛡 Антиспам — ДО любых запросов в БД (save_recent_message и т.п.),
-            # чтобы сообщения замьюченных удалялись максимально быстро.
+            # 🛡 Антиспам (для обычных сообщений; замьюченные сюда обычно не доходят —
+            # их обрабатывает мгновенный путь в webhook). Нарушение → удаляем в фоне.
             if update_type == "message_created":
-                spam = antispam.check(chat_id, user_id, text, sender=sender)
+                spam = antispam.check(chat_id, user_id, text, sender=sender,
+                                      attachments=body.get("attachments"))
                 if spam:
                     if current_message_id:
-                        quick_delete(chat_id, current_message_id)
+                        enqueue_delete(chat_id, current_message_id)
                     if spam.get("kick"):
                         # злостный спамер: удалить все сообщения и выгнать из чата (в фоне)
                         threading.Thread(
@@ -253,7 +337,7 @@ def webhook():
                         ).start()
                     elif spam.get("announce"):
                         api_send(chat_id, spam["announce"])
-                    return jsonify({"ok": True})
+                    return
 
             if current_message_id:
                 save_recent_message(chat_id, current_message_id, user_id)
@@ -487,6 +571,9 @@ def webhook():
             elif text.startswith("/канал"):
                 reply = cmd_channel(chat_id, user_id)
 
+            elif text.startswith("/инфо"):
+                reply = {"text": HOURLY_PROMO, "buttons": hourly_promo_buttons()}
+
             # ===== 🎲 Развлечения =====
             elif text.startswith("/слоты"):
                 parts = text.split()
@@ -515,7 +602,7 @@ def webhook():
             else:
                 on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
                            api_send_func=api_send, api_delete_func=api_delete)
-                return jsonify({"ok": True})
+                return
 
         elif update_type == "user_added":
             chat_id = data.get("chat_id")
@@ -542,10 +629,7 @@ def webhook():
                 api_send(chat_id, reply, buttons=back_buttons)
 
     except Exception as e:
-        logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)
-        return jsonify({"ok": False, "error": str(e)})
-
-    return jsonify({"ok": True})
+        logger.error(f"[UPDATE] EXCEPTION: {e}", exc_info=True)
 
 
 # Ненавязчивые подсказки участникам про приглашение друзей (фоновый поток)

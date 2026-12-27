@@ -70,17 +70,21 @@ HOURLY_PROMO = """🤖 **Что умеет бот**
 Нажми кнопку «🎁 Получить 500 монет» после подписки."""
 
 
+def hourly_promo_buttons():
+    """Кнопки для ежечасного сообщения и команды /инфо."""
+    return [
+        [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
+        [{"type": "callback", "text": "🎁 Получить 500 монет", "payload": "channel_bonus"}],
+    ]
+
+
 def start_hourly_promo(chat_id, api_send, interval_seconds=3600):
     """Фоновый поток: раз в час шлёт в чат сообщение о возможностях бота, приглашениях и канале."""
     def run():
         while True:
             time.sleep(interval_seconds)
             try:
-                buttons = [
-                    [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
-                    [{"type": "callback", "text": "🎁 Получить 500 монет", "payload": "channel_bonus"}],
-                ]
-                api_send(chat_id, HOURLY_PROMO, buttons=buttons)
+                api_send(chat_id, HOURLY_PROMO, buttons=hourly_promo_buttons())
             except Exception as e:
                 logger.error(f"[HOURLY] Ошибка: {e}")
 
