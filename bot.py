@@ -9,21 +9,23 @@ from datetime import datetime
 from flask import Flask, request, jsonify
 
 from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
-                      cmd_who_is, cmd_statistics, on_message, on_invite, handle_callback,
-                      cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
+                      cmd_who_is, cmd_who_reply, cmd_statistics, on_message, on_invite, handle_callback,
+                      cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_duel, cmd_my_rank, cmd_channel_bonus,
+                      cmd_channel,
+                      cmd_gift, cmd_top, cmd_achievements,
                       cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
                       cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
-                      casino_dice_guess, casino_slots_play)
+                      casino_dice_guess, casino_slots_play, CHANNEL_URL)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes)
 from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
-from hints import start_hint_loop
+from hints import start_hint_loop, start_hourly_promo
 import threading
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
@@ -313,7 +315,6 @@ def webhook():
                 if reply_message_id:
                     result = cmd_reply_mute(chat_id, user_id, reply_message_id)
                     if isinstance(result, dict):
-                        api_delete(chat_id, reply_message_id)
                         api_send(chat_id, result["text"], reply_to_mid=current_message_id)
                     else:
                         api_send(chat_id, result, reply_to_mid=current_message_id)
@@ -410,9 +411,63 @@ def webhook():
                 reply = cmd_draw_lottery(chat_id, user_id)
                 if reply: api_send(chat_id, reply)
                 reply = None
-            elif text.startswith("/кто "):
-                who = cmd_who_is(chat_id, text.split(maxsplit=1)[1].strip())
-                api_send(chat_id, who)
+            elif text.startswith("/кто"):
+                link = message.get("link")
+                reply_message_id = None
+                if link and link.get("type") == "reply":
+                    reply_message_id = link.get("message", {}).get("mid")
+                if reply_message_id:
+                    who = cmd_who_reply(chat_id, reply_message_id)
+                else:
+                    args = text.split(maxsplit=1)
+                    if len(args) > 1:
+                        who = cmd_who_is(chat_id, args[1].strip())
+                    else:
+                        who = "❌ Ответь на сообщение + `/кто` или `/кто <ник|ID>`"
+                if who:
+                    api_send(chat_id, who)
+                reply = None
+
+            elif text.startswith("/бан"):
+                reply_message_id = None
+                link = message.get("link")
+                if link and link.get("type") == "reply":
+                    reply_message_id = link.get("message", {}).get("mid")
+                if reply_message_id:
+                    result = cmd_reply_ban(chat_id, user_id, reply_message_id)
+                    if isinstance(result, dict):
+                        threading.Thread(
+                            target=kick_spammer,
+                            args=(chat_id, result["target_id"], result["target_name"], result["text"]),
+                            daemon=True,
+                        ).start()
+                    else:
+                        api_send(chat_id, result, reply_to_mid=current_message_id)
+                else:
+                    args = text.split(maxsplit=1)
+                    if len(args) > 1:
+                        result = cmd_ban(chat_id, user_id, args[1].strip())
+                        if isinstance(result, dict):
+                            threading.Thread(
+                                target=kick_spammer,
+                                args=(chat_id, result["target_id"], result["target_name"], result["text"]),
+                                daemon=True,
+                            ).start()
+                        else:
+                            api_send(chat_id, result)
+                    else:
+                        api_send(chat_id, "❌ Ответь на сообщение + `/бан` или `/бан <ID>`")
+                reply = None
+
+            elif text.startswith("/дуэль"):
+                args = text.split(maxsplit=1)
+                if len(args) > 1:
+                    reply = cmd_duel(chat_id, user_id, args[1].strip())
+                else:
+                    reply = "❌ Формат: `/дуэль <ставка>`"
+
+            elif text.startswith("/канал"):
+                reply = cmd_channel(chat_id, user_id)
 
             # ===== 🎲 Развлечения =====
             elif text.startswith("/слоты"):
@@ -480,6 +535,12 @@ try:
     start_hint_loop(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
 except Exception as e:
     logger.error(f"[HINTS] Не удалось запустить напоминания: {e}")
+
+# Часовое сообщение о возможностях бота, приглашениях и канале (фоновый поток)
+try:
+    start_hourly_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
+except Exception as e:
+    logger.error(f"[HOURLY] Не удалось запустить часовую рассылку: {e}")
 
 
 if __name__ == "__main__":

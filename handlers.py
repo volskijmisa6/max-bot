@@ -7,17 +7,21 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
-                      reset_spam_strikes)
+                      reset_spam_strikes, claim_channel_bonus)
 from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES)
 from datetime import datetime, timedelta
 import logging
 import random
+import time
 import games
 from hints import invite_hint_for
 from antispam import antispam
 
 logger = logging.getLogger(__name__)
+
+CHANNEL_URL = "https://max.ru/channel_novogod32"
+CHANNEL_BONUS = 500
 
 
 # ⬇️ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ: добавляет кнопку "Назад" к любому тексту
@@ -93,7 +97,11 @@ def cmd_start(chat_id, user_id, username):
     if hint:
         text += f"\n\n{hint}"
 
+    text += (f"\n\n➕ **Добавляй участников в чат!** За каждого приглашённого — "
+             f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
+
     buttons = [
+        [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
         [{"type": "callback", "text": "🛍 Магазин", "payload": "shop"}],
         [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
         [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
@@ -102,6 +110,7 @@ def cmd_start(chat_id, user_id, username):
         [{"type": "callback", "text": "📦 Сундуки", "payload": "chests"}],
         [{"type": "callback", "text": "⚡ Бусты", "payload": "boosts"}],
         [{"type": "callback", "text": "🎟️ Лотерея", "payload": "lottery"}],
+        [{"type": "callback", "text": "🏆 Магазин рангов", "payload": "rank_shop"}],
         [{"type": "callback", "text": "👤 Профиль", "payload": "profile"}],
         [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
@@ -737,13 +746,15 @@ def cmd_help(chat_id, user_id):
 • `/топ` — Рейтинг игроков
 • `/достижения` — Твои ачивки
 • `/подарок <ID> <сумма>` — Подарить монеты
-• `/кто <ник>` — Найти игрока
+• `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
 • `/рулетка` — Казино рулетка (кнопки, выбери ставку)
 • `/кости` — Казино кости (кнопки, ставка + угадай число)
+• `/канал` — Подписка на канал: +500 монет в день
 • `/купить_питомца <тип> <имя>` — Купить питомца
 
 🎲 **Развлечения:**
 • `/слоты` — Слоты (x4–x25, кнопки, выбери ставку)
+• `/дуэль <ставка>` — Дуэль 1 на 1 за монеты
 • `/викторина` — Вопрос с вариантами ответа
 • `/угадай` — Угадай число от 1 до 100
 • `/кнб <камень|ножницы|бумага> [ставка]` — Камень-ножницы-бумага
@@ -759,6 +770,7 @@ def cmd_help(chat_id, user_id):
 ━━━━━━━━━━━━━━━━━━
 👮 **Модераторы:**
 • Ответь на сообщение + `/мут` — мут на 1 час
+• Ответь на сообщение + `/бан` — удалить из чата с запретом возврата
 • `/мут <ID> <часы>` — ручной мут
 • `/размут <ID>` — снять мут"""
 
@@ -862,6 +874,167 @@ def cmd_who_is(chat_id, query):
     for i, u in enumerate(matches[:10], 1):
         text += f"{i}. **{get_user_name(u)}** (ID: `{u['user_id']}`)\n"
     return text
+
+
+def cmd_who_reply(chat_id, reply_message_id):
+    target_id = get_message_author(chat_id, reply_message_id)
+    if not target_id:
+        return "❌ Не удалось найти автора сообщения"
+    user = get_user(chat_id, target_id)
+    if not user:
+        return "❌ Пользователь не найден"
+    rank_data = get_rank_data(user['rank'])
+    return f"""🔍 **Найден!**
+👤 {get_user_name(user)}
+🆔 `{user['user_id']}`
+{rank_data['icon']} {user['rank']}
+💰 {user['balance']} монет
+🤝 {user['invites_total']} приглашений"""
+
+
+def cmd_reply_ban(chat_id, moderator_id, reply_message_id):
+    if not has_perm(chat_id, moderator_id, "mute_1h"):
+        return "❌ Нет прав!"
+    target_id = get_message_author(chat_id, reply_message_id)
+    if not target_id:
+        return "❌ Не удалось найти автора сообщения"
+    return cmd_ban(chat_id, moderator_id, target_id)
+
+
+def cmd_ban(chat_id, moderator_id, target_id):
+    if not has_perm(chat_id, moderator_id, "mute_1h"):
+        return "❌ Нет прав!"
+    if str(target_id) == str(moderator_id):
+        return "❌ Нельзя забанить себя!"
+    target_user = get_user(chat_id, target_id)
+    moderator = get_user(chat_id, moderator_id)
+    name = get_user_name(target_user) if target_user else f"ID:{target_id}"
+    return {
+        "text": f"⛔ **{name}** забанен в чате — удалён и не сможет вернуться.\n👮 Модератор: **{get_user_name(moderator)}**",
+        "target_id": target_id,
+        "target_name": name,
+    }
+
+
+def cmd_my_rank(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    if not user: return with_back("❌ Пользователь не найден")
+    rank_data = get_rank_data(user["rank"])
+    idx = rank_data["id"]
+    invites = user["invites_total"] or 0
+    total = len(RANKS)
+
+    text = (f"🏅 **Мой ранг**\n\n{rank_data['icon']} Текущий ранг: **{rank_data['name']}** "
+            f"({idx + 1} из {total})\n🤝 Приглашений: **{invites}**\n")
+
+    if idx < total - 1:
+        nxt = RANKS[idx + 1]
+        need = max(0, nxt["min_invites"] - invites)
+        span = max(1, nxt["min_invites"] - rank_data["min_invites"])
+        done = min(span, max(0, invites - rank_data["min_invites"]))
+        pct = int(done * 100 / span)
+        filled = int(round(done * 10 / span))
+        bar = "▰" * filled + "▱" * (10 - filled)
+        text += (f"\n📈 До следующего ранга {nxt['icon']} **{nxt['name']}**:\n"
+                 f"{bar} {pct}%\nОсталось пригласить: **{need}** (нужно {nxt['min_invites']})\n"
+                 f"🎁 Бонусы ранга: +{nxt['daily_coins']} монет/день, множитель работы x{nxt['work_multiplier']}")
+    else:
+        text += "\n👑 Это максимальный ранг!"
+
+    text += "\n\n🪜 **Карьерная лестница:**\n"
+    for r in RANKS:
+        mark = "✅" if r["id"] < idx else ("👉" if r["id"] == idx else "🔒")
+        text += f"{mark} {r['icon']} {r['name']} — {r['min_invites']} пригл.\n"
+
+    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+
+
+def cmd_channel_bonus(chat_id, user_id):
+    user = get_user(chat_id, user_id)
+    if not user:
+        return with_back("❌ Пользователь не найден")
+    if claim_channel_bonus(chat_id, user_id, CHANNEL_BONUS):
+        return with_back(f"✅ **+{CHANNEL_BONUS} монет** за подписку на канал! Возвращайся завтра за новой наградой.\n📢 Канал: {CHANNEL_URL}")
+    return with_back("⏳ Ты уже получил 500 монет за подписку сегодня. Возвращайся завтра!")
+
+
+def cmd_channel(chat_id, user_id):
+    text = (f"📢 **Канал проекта**\n\nПодпишись на канал и получай **{CHANNEL_BONUS} монет каждый день**!\n"
+            f"🔗 {CHANNEL_URL}\n\nПосле подписки нажми «🎁 Получить 500 монет».")
+    buttons = [
+        [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
+        [{"type": "callback", "text": "🎁 Получить 500 монет", "payload": "channel_bonus"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}],
+    ]
+    return {"text": text, "buttons": buttons}
+
+
+# ---------- Дуэли 1 на 1 ----------
+_duels = {}  # duel_id -> {"chat_id", "creator", "bet", "created"}
+DUEL_TTL_SEC = 600
+DUEL_MIN_BET = GAMES.get("knb_min_bet", 10)
+
+
+def cmd_duel(chat_id, user_id, bet_str):
+    user = get_user(chat_id, user_id)
+    if not user:
+        return with_back("❌ Пользователь не найден")
+    try:
+        bet = int(bet_str)
+    except (TypeError, ValueError):
+        return with_back("❌ Формат: `/дуэль <ставка>`")
+    if bet < DUEL_MIN_BET:
+        return with_back(f"❌ Минимальная ставка: {DUEL_MIN_BET} монет")
+    if user["balance"] < bet:
+        return with_back("❌ Недостаточно монет")
+
+    duel_id = str(random.randint(100000, 999999))
+    while duel_id in _duels:
+        duel_id = str(random.randint(100000, 999999))
+    _duels[duel_id] = {"chat_id": str(chat_id), "creator": str(user_id), "bet": bet, "created": time.time()}
+    name = get_user_name(user)
+    text = (f"⚔️ **Дуэль!**\n\n{name} вызывает на бой 1 на 1.\n"
+            f"💰 Ставка: **{bet}** монет\n🏆 Победитель забирает **{bet * 2}** монет\n\n"
+            f"Жми «⚔️ Принять дуэль», чтобы сразиться!")
+    buttons = [[{"type": "callback", "text": f"⚔️ Принять дуэль ({bet})", "payload": f"duel_accept_{duel_id}"}]]
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_duel_accept(chat_id, user_id, duel_id):
+    duel = _duels.get(duel_id)
+    if not duel or duel["chat_id"] != str(chat_id):
+        return with_back("❌ Дуэль уже неактивна")
+    if time.time() - duel["created"] > DUEL_TTL_SEC:
+        _duels.pop(duel_id, None)
+        return with_back("⏳ Время дуэли истекло")
+    if str(user_id) == duel["creator"]:
+        return with_back("❌ Нельзя принять свою же дуэль")
+    bet = duel["bet"]
+    creator = get_user(chat_id, duel["creator"])
+    acceptor = get_user(chat_id, user_id)
+    if not creator or not acceptor:
+        return with_back("❌ Пользователь не найден")
+    if creator["balance"] < bet or acceptor["balance"] < bet:
+        return with_back("❌ У одного из участников недостаточно монет")
+
+    _duels.pop(duel_id, None)
+    if not spend(chat_id, duel["creator"], bet):
+        return with_back("❌ Не удалось списать ставку")
+    if not spend(chat_id, user_id, bet):
+        add_balance(chat_id, duel["creator"], bet)
+        return with_back("❌ Не удалось списать ставку")
+
+    winner_id = random.choice([duel["creator"], str(user_id)])
+    add_balance(chat_id, winner_id, bet * 2)
+    winner = get_user(chat_id, winner_id)
+    loser_id = str(user_id) if winner_id == duel["creator"] else duel["creator"]
+    loser = get_user(chat_id, loser_id)
+    return {
+        "text": (f"⚔️ **Дуэль завершена!**\n\n{get_user_name(creator)} vs {get_user_name(acceptor)}\n"
+                 f"🏆 Победитель: **{get_user_name(winner)}** — забирает **{bet * 2}** монет!\n"
+                 f"💸 {get_user_name(loser)} теряет **{bet}** монет."),
+        "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
+    }
 
 
 def cmd_statistics(chat_id, requester_id):
@@ -1282,6 +1455,8 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "lottery": return cmd_lottery(chat_id, user_id)
     if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
     if callback_data == "work_locked": return with_back("❌ Эта профессия заблокирована. Повысь ранг!")
+    if callback_data == "my_rank": return cmd_my_rank(chat_id, user_id)
+    if callback_data == "channel_bonus": return cmd_channel_bonus(chat_id, user_id)
 
     # Возврат в главное меню
     if callback_data == "back_to_start":
@@ -1345,5 +1520,9 @@ def handle_callback(chat_id, user_id, callback_data):
         return cmd_rank_info(chat_id, user_id, callback_data.replace("rank_info_", ""))
     if callback_data.startswith("buy_rank_"):
         return cmd_buy_rank(chat_id, user_id, callback_data.replace("buy_rank_", ""))
+
+    # Дуэли
+    if callback_data.startswith("duel_accept_"):
+        return cmd_duel_accept(chat_id, user_id, callback_data.replace("duel_accept_", ""))
 
     return with_back("❓ Неизвестная команда")

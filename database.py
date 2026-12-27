@@ -122,6 +122,7 @@ def init_db():
                 );
             """)
 
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
 
 
@@ -189,6 +190,18 @@ def spend(chat_id, user_id, amount):
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET balance = balance - %s WHERE chat_id=%s AND user_id=%s AND balance >= %s",
                         (amount, str(chat_id), str(user_id), amount))
+            return cur.rowcount > 0
+
+
+def claim_channel_bonus(chat_id, user_id, amount=500):
+    """Награда за подписку на канал — не чаще раза в день. True, если начислено."""
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s
+                WHERE chat_id=%s AND user_id=%s
+                  AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
+                        (amount, today, str(chat_id), str(user_id), today))
             return cur.rowcount > 0
 
 

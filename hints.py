@@ -52,3 +52,37 @@ def start_hint_loop(chat_id, api_send, interval_hours=None):
 
     threading.Thread(target=run, daemon=True, name="invite-hints").start()
     logger.info(f"[HINTS] Напоминания про приглашения: каждые {interval_hours} ч")
+
+
+CHANNEL_URL = "https://max.ru/channel_novogod32"
+
+HOURLY_PROMO = """🤖 **Что умеет бот**
+
+💰 Экономика: монеты за сообщения, работу и квесты
+🎰 Казино: рулетка, кости, слоты
+⚔️ Дуэли 1 на 1 на монеты — `/дуэль <ставка>`
+🐾 Питомцы, 📦 сундуки, ⚡ бусты, 🎟️ лотерея
+🏅 Ранги и «Мой ранг» — прогресс по карьерной лестнице
+
+🤝 **Добавляй участников в чат!** За каждого приглашённого — **+500 монет** и рост ранга.
+
+📢 **Подпишись на канал** — и получай **500 монет каждый день**!
+Нажми кнопку «🎁 Получить 500 монет» после подписки."""
+
+
+def start_hourly_promo(chat_id, api_send, interval_seconds=3600):
+    """Фоновый поток: раз в час шлёт в чат сообщение о возможностях бота, приглашениях и канале."""
+    def run():
+        while True:
+            time.sleep(interval_seconds)
+            try:
+                buttons = [
+                    [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
+                    [{"type": "callback", "text": "🎁 Получить 500 монет", "payload": "channel_bonus"}],
+                ]
+                api_send(chat_id, HOURLY_PROMO, buttons=buttons)
+            except Exception as e:
+                logger.error(f"[HOURLY] Ошибка: {e}")
+
+    threading.Thread(target=run, daemon=True, name="hourly-promo").start()
+    logger.info(f"[HOURLY] Часовое сообщение запущено (интервал {interval_seconds} с)")
