@@ -13,7 +13,7 @@ from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_
                       cmd_reply_mute, cmd_gift, cmd_top, cmd_achievements,
                       cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
-                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank, cmd_decor_shop,
+                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
                       casino_dice_guess, casino_slots_play)

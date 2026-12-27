@@ -1,5 +1,5 @@
 from database import (get_user, touch_user, ensure_user, add_balance, spend, set_rank, set_mute, remove_mute,
-                      update_decor, record_message, get_message_author, has_perm, parse_datetime,
+                      record_message, get_message_author, has_perm, parse_datetime,
                       get_conn, update_username, update_streak, save_recent_message,
                       init_daily_quests, get_user_quests, update_quest_progress,
                       replace_quest, claim_all_quests_reward,
@@ -8,7 +8,7 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
                       reset_spam_strikes)
-from config import (RANKS, DECOR_SHOP, ECONOMY, JOBS, PETS, CHESTS, CASINO,
+from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES)
 from datetime import datetime, timedelta
 import logging
@@ -150,38 +150,9 @@ def cmd_shop(chat_id, user_id):
 Выбери категорию:"""
 
     buttons = [
-        [{"type": "callback", "text": "🎨 Декор", "payload": "decor_shop"}],
         [{"type": "callback", "text": "🏆 Ранги", "payload": "rank_shop"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_decor_shop(chat_id, user_id):
-    user = get_user(chat_id, user_id)
-    rank_id = get_rank_data(user["rank"])["id"]
-
-    text = f"""🎨 **Магазин украшений ника**
-💰 Баланс: **{user['balance']}** монет
-
-Эти украшения будут видны всем в чате рядом с твоим ником!"""
-
-    buttons = []
-    for item_id, item in DECOR_SHOP.items():
-        # Проверяем, куплено ли уже такое украшение этого типа
-        current_value = user.get(f"decor_{item['type']}")
-        owned = current_value == item["value"]
-
-        if owned:
-            status = "✅ Куплено"
-        elif rank_id < item["min_rank"]:
-            status = f"🔒 {RANKS[item['min_rank']]['name']}"
-        else:
-            status = f"💎 {item['price']}"
-
-        buttons.append([{"type": "callback", "text": f"{item['name']} — {status}", "payload": f"decor_info_{item_id}"}])
-
-    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "shop"}])
     return {"text": text, "buttons": buttons}
 
 
@@ -256,74 +227,6 @@ def cmd_buy_rank(chat_id, user_id, rank_id):
         check_achievements(chat_id, user_id)
         return with_back(f"✅ Ты купил ранг **{rank['rank_name']}** за {rank['price']} монет!")
     return with_back("❌ Ошибка покупки")
-
-
-def cmd_decor_info(chat_id, user_id, item_id):
-    if item_id not in DECOR_SHOP: return with_back("❌ Не найдено")
-    item = DECOR_SHOP[item_id]
-    user = get_user(chat_id, user_id)
-    rank_id = get_rank_data(user["rank"])["id"]
-
-    # Проверяем текущее украшение этого типа
-    current_value = user.get(f"decor_{item['type']}")
-    owned = current_value == item["value"]
-
-    text = f"""🎨 **{item['name']}**
-💰 Цена: **{item['price']}** монет
-{RANKS[item['min_rank']]['icon']} Нужен ранг: **{RANKS[item['min_rank']]['name']}**
-
-Пример отображения: **{get_user_name(user)}** ➔ **{item['value']}{get_user_name(user)}{item['value'] if item['type'] == 'suffix' else ''}**"""
-
-    # Исправляем пример для суффикса
-    example_name = get_user_name(user)
-    if item['type'] == 'prefix':
-        example_display = item['value'] + example_name
-    else:
-        example_display = example_name + item['value']
-
-    text = f"""🎨 **{item['name']}**
-💰 Цена: **{item['price']}** монет
-{RANKS[item['min_rank']]['icon']} Нужен ранг: **{RANKS[item['min_rank']]['name']}**
-
-Пример: `{example_display}`"""
-
-    buttons = []
-    if owned:
-        text += "\n\n✅ У тебя уже есть это украшение!"
-        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
-    elif rank_id < item["min_rank"]:
-        text += f"\n\n❌ Нужен ранг {RANKS[item['min_rank']]['name']}"
-        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
-    elif user["balance"] < item["price"]:
-        text += f"\n\n❌ Не хватает {item['price'] - user['balance']} монет"
-        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
-    else:
-        buttons.append(
-            [{"type": "callback", "text": f"✅ Купить за {item['price']}", "payload": f"buy_decor_{item_id}"}])
-        buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "decor_shop"}])
-
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_buy_decor(chat_id, user_id, item_id):
-    item = DECOR_SHOP[item_id]
-    user = get_user(chat_id, user_id)
-    rank_id = get_rank_data(user["rank"])["id"]
-
-    # Проверяем, не куплено ли уже
-    current_value = user.get(f"decor_{item['type']}")
-    if current_value == item["value"]:
-        return with_back("❌ У тебя уже есть это украшение!")
-
-    if rank_id < item["min_rank"]:
-        return with_back(f"❌ Нужен ранг {RANKS[item['min_rank']]['name']}")
-
-    if spend(chat_id, user_id, item["price"]):
-        # Сохраняем значение украшения (префикс или суффикс)
-        update_decor(chat_id, user_id, item["type"], item["value"])
-        check_achievements(chat_id, user_id)
-        return with_back(f"✅ Куплено: **{item['name']}**! Теперь твой ник в чате будет выглядеть круче.")
-    return with_back("❌ Недостаточно монет")
 
 
 def cmd_quests(chat_id, user_id):
@@ -1366,7 +1269,6 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
 def handle_callback(chat_id, user_id, callback_data):
     # Основные разделы
     if callback_data == "shop": return cmd_shop(chat_id, user_id)
-    if callback_data == "decor_shop": return cmd_decor_shop(chat_id, user_id)
     if callback_data == "rank_shop": return cmd_rank_shop(chat_id, user_id)
     if callback_data == "profile": return cmd_profile(chat_id, user_id)
     if callback_data == "help": return cmd_help(chat_id, user_id)
@@ -1385,12 +1287,6 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "back_to_start":
         user = get_user(chat_id, user_id)
         return cmd_start(chat_id, user_id, user.get("username"))
-
-    # Декор
-    if callback_data.startswith("decor_info_"):
-        return cmd_decor_info(chat_id, user_id, callback_data.replace("decor_info_", ""))
-    if callback_data.startswith("buy_decor_"):
-        return cmd_buy_decor(chat_id, user_id, callback_data.replace("buy_decor_", ""))
 
     # Квесты
     if callback_data == "quest_claim_all":

@@ -31,24 +31,11 @@ QUEST_REPLACE_PRICE = {
     10: 800, 11: 1000, 12: 1500, 13: 2000, 14: 3000,
 }
 
-# Магазин префиксов/суффиксов для чата
-DECOR_SHOP = {
-    "prefix_star": {"name": "⭐ Префикс 'Звезда'", "price": 500, "min_rank": 2, "type": "prefix", "value": "⭐ "},
-    "prefix_fire": {"name": "🔥 Префикс 'Огонь'", "price": 1000, "min_rank": 4, "type": "prefix", "value": "🔥 "},
-    "prefix_crown": {"name": "👑 Префикс 'Корона'", "price": 2500, "min_rank": 7, "type": "prefix", "value": "👑 "},
-    "prefix_diamond": {"name": "💎 Префикс 'Алмаз'", "price": 5000, "min_rank": 10, "type": "prefix", "value": "💎 "},
-
-    "suffix_spark": {"name": "✨ Суффикс 'Искра'", "price": 500, "min_rank": 2, "type": "suffix", "value": " ✨"},
-    "suffix_ghost": {"name": "👻 Суффикс 'Призрак'", "price": 1000, "min_rank": 4, "type": "suffix", "value": " 👻"},
-    "suffix_bolt": {"name": "⚡ Суффикс 'Молния'", "price": 2500, "min_rank": 7, "type": "suffix", "value": " ⚡"},
-    "suffix_heart": {"name": "❤️ Суффикс 'Сердце'", "price": 5000, "min_rank": 10, "type": "suffix", "value": " ❤️"},
-}
-
 # Магазин рангов
 RANK_SHOP = {
-    "rank_mod":      {"name": "👮 Ранг Модератор",             "price": 100000, "rank_name": "Модератор"},
-    "rank_admin":    {"name": "🏛️ Ранг Администратор",         "price": 250000, "rank_name": "Администратор"},
-    "rank_main":     {"name": "🏰 Ранг Главный администратор", "price": 500000, "rank_name": "Главный администратор"},
+    "rank_mod":      {"name": "👮 Ранг Модератор",             "price": 50000,  "rank_name": "Модератор"},
+    "rank_admin":    {"name": "🏛️ Ранг Администратор",         "price": 125000, "rank_name": "Администратор"},
+    "rank_main":     {"name": "🏰 Ранг Главный администратор", "price": 250000, "rank_name": "Главный администратор"},
 }
 
 # Профессии
