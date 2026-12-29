@@ -1020,12 +1020,9 @@ def on_channel_unsubscribe(chat_id, user_id):
 def cmd_channel(chat_id, user_id):
     text = (f"📢 **Канал проекта**\n\n"
             f"Подпишись на канал:\n🔗 {CHANNEL_URL}\n\n"
-            f"💰 **+{CHANNEL_BONUS} монет каждый день** — автоматически, пока ты подписан\n\n"
-            f"После подписки нажми «✅ Я подписался».")
+            f"💰 **+{CHANNEL_BONUS} монет каждый день** — автоматически, пока ты подписан.")
     buttons = [
         [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
-        [{"type": "callback", "text": "✅ Я подписался", "payload": "channel_bonus"}],
-        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}],
     ]
     return {"text": text, "buttons": buttons}
 
