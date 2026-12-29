@@ -813,7 +813,7 @@ try:
 except Exception as e:
     logger.error(f"[HINTS] Не удалось запустить напоминания: {e}")
 
-# Сообщение о возможностях бота, приглашениях и канале каждые 30 минут (фоновый поток)
+# Реклама канала и приглашений (/инфо) каждые 10 минут (фоновый поток)
 try:
     start_hourly_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
 except Exception as e:
