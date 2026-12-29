@@ -207,34 +207,26 @@ def claim_channel_bonus(chat_id, user_id, amount=500):
             return cur.rowcount > 0
 
 
-def subscribe_channel(chat_id, user_id, first_bonus=1000):
-    """Отметить подписку на канал и выдать разовый бонус за первую подписку.
-    Возвращает (first_time, first_bonus_granted)."""
-    today = datetime.now().date().isoformat()
+def subscribe_channel(chat_id, user_id):
+    """Отметить подписку на канал. Возвращает True, если подписка отмечена впервые."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""UPDATE users SET channel_subscribed = TRUE
                 WHERE chat_id=%s AND user_id=%s
                   AND (channel_subscribed IS NULL OR channel_subscribed = FALSE)""",
                         (str(chat_id), str(user_id)))
-            first_time = cur.rowcount > 0
-            cur.execute("""UPDATE users SET balance = balance + %s, channel_first_bonus = TRUE,
-                                   channel_bonus_date = %s
-                WHERE chat_id=%s AND user_id=%s
-                  AND (channel_first_bonus IS NULL OR channel_first_bonus = FALSE)""",
-                        (first_bonus, today, str(chat_id), str(user_id)))
-            return first_time, cur.rowcount > 0
+            return cur.rowcount > 0
 
 
 def unsubscribe_channel(chat_id, user_id):
-    """Снять отметку подписки на канал (ежедневные 500 перестанут начисляться)."""
+    """Снять отметку подписки на канал (ежедневные 1000 перестанут начисляться)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET channel_subscribed = FALSE WHERE chat_id=%s AND user_id=%s",
                         (str(chat_id), str(user_id)))
 
 
-def grant_daily_channel_bonus(amount=500):
+def grant_daily_channel_bonus(amount=1000):
     """Автоматически начисляет ежедневный бонус всем подписанным на канал (не чаще раза в день).
     Возвращает число пользователей, которым начислено."""
     today = datetime.now().date().isoformat()

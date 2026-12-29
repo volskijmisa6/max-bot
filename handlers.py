@@ -21,8 +21,7 @@ from antispam import antispam
 logger = logging.getLogger(__name__)
 
 CHANNEL_URL = "https://max.ru/channel_novogod32"
-CHANNEL_BONUS = 500          # ежедневно автоматически подписанным
-CHANNEL_FIRST_BONUS = 1000   # разово за первую подписку
+CHANNEL_BONUS = 1000         # ежедневно автоматически подписанным (без разового бонуса)
 
 
 # ⬇️ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ: добавляет кнопку "Назад" к любому тексту
@@ -757,7 +756,7 @@ def cmd_help(chat_id, user_id):
 • `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
 • `/рулетка` — Казино рулетка (кнопки, выбери ставку)
 • `/кости` — Казино кости (кнопки, ставка + угадай число)
-• `/канал` — Подписка на канал: +1000 за первую подписку и +500 в день автоматически
+• `/канал` — Подписка на канал: +1000 монет каждый день автоматически
 • `/инфо` — Возможности бота, приглашения и канал
 • `/купить_питомца <тип> <имя>` — Купить питомца
 
@@ -988,17 +987,11 @@ def cmd_channel_bonus(chat_id, user_id):
     user = get_user(chat_id, user_id)
     if not user:
         return with_back("❌ Пользователь не найден")
-    first_time, got_first = subscribe_channel(chat_id, user_id, CHANNEL_FIRST_BONUS)
-    if got_first:
-        return with_back(
-            f"✅ **Подписка засчитана!**\n\n"
-            f"🎁 **+{CHANNEL_FIRST_BONUS} монет** — бонус за первую подписку!\n"
-            f"💰 Дальше **+{CHANNEL_BONUS} монет каждый день** будут начисляться автоматически, пока ты подписан.\n"
-            f"📢 Канал: {CHANNEL_URL}")
+    first_time = subscribe_channel(chat_id, user_id)
     if first_time:
         return with_back(
             f"✅ **Подписка засчитана!**\n\n"
-            f"💰 **+{CHANNEL_BONUS} монет каждый день** начисляются автоматически, пока ты подписан.\n"
+            f"💰 **+{CHANNEL_BONUS} монет каждый день** будут начисляться автоматически, пока ты подписан.\n"
             f"📢 Канал: {CHANNEL_URL}")
     return with_back(
         f"✅ Ты уже подписан на канал!\n"
@@ -1007,29 +1000,27 @@ def cmd_channel_bonus(chat_id, user_id):
 
 
 def on_channel_subscribe(chat_id, user_id):
-    """Событие вступления в канал: отметить подписку и выдать бонус за первую подписку.
-    Возвращает текст анонса или None."""
+    """Событие вступления в канал: отметить подписку. Возвращает текст анонса или None."""
     user = get_user(chat_id, user_id)
     if not user:
         ensure_user(chat_id, user_id)
         user = get_user(chat_id, user_id)
-    first_time, got_first = subscribe_channel(chat_id, user_id, CHANNEL_FIRST_BONUS)
-    if got_first and user:
+    first_time = subscribe_channel(chat_id, user_id)
+    if first_time and user:
         return (f"🎉 **{get_user_name(user)}** подписался на канал! "
-                f"🎁 +{CHANNEL_FIRST_BONUS} монет за первую подписку.")
+                f"💰 Теперь ему начисляют **+{CHANNEL_BONUS} монет каждый день**.")
     return None
 
 
 def on_channel_unsubscribe(chat_id, user_id):
-    """Событие выхода из канала: снять подписку (автоначисление 500 остановится)."""
+    """Событие выхода из канала: снять подписку (автоначисление 1000 остановится)."""
     unsubscribe_channel(chat_id, user_id)
 
 
 def cmd_channel(chat_id, user_id):
     text = (f"📢 **Канал проекта**\n\n"
             f"Подпишись на канал:\n🔗 {CHANNEL_URL}\n\n"
-            f"🎁 **{CHANNEL_FIRST_BONUS} монет** — за первую подписку\n"
-            f"💰 **{CHANNEL_BONUS} монет каждый день** — автоматически, пока ты подписан\n\n"
+            f"💰 **+{CHANNEL_BONUS} монет каждый день** — автоматически, пока ты подписан\n\n"
             f"После подписки нажми «✅ Я подписался».")
     buttons = [
         [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
