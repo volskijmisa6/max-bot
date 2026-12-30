@@ -7,9 +7,11 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       get_active_auction, place_bid, check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
-                      reset_spam_strikes, subscribe_channel, unsubscribe_channel)
+                      reset_spam_strikes, subscribe_channel, unsubscribe_channel,
+                      claim_channel_bonus_pending)
 from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
-                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES)
+                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
+                    AWAY_REPORT)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -58,6 +60,34 @@ def get_rank_data(rank_name):
     return RANKS[0]
 
 
+def fmt_away(seconds):
+    """Длительность отсутствия: «45 мин», «2 ч 15 мин», «3 дн 4 ч»."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "меньше минуты"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} мин"
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f"{hours} ч" + (f" {minutes} мин" if minutes else "")
+    days, hours = divmod(hours, 24)
+    return f"{days} дн" + (f" {hours} ч" if hours else "")
+
+
+def away_report_text(away_seconds, pet_income=0, channel_income=0):
+    """Блок «Пока тебя не было...» с разбивкой пассивного дохода. None, если дохода не было."""
+    total = (pet_income or 0) + (channel_income or 0)
+    if total <= 0:
+        return None
+    lines = [f"💤 **Пока тебя не было ({fmt_away(away_seconds)}), ты заработал +{total} монет:**"]
+    if pet_income:
+        lines.append(f"• 🐾 Питомцы: **+{pet_income}**")
+    if channel_income:
+        lines.append(f"• 📢 Бонус канала: **+{channel_income}**")
+    return "\n".join(lines)
+
+
 def check_and_promote_rank(chat_id, user_id, user=None):
     if user is None:
         user = get_user(chat_id, user_id)
@@ -77,9 +107,17 @@ def cmd_start(chat_id, user_id, username):
     user = get_user(chat_id, user_id)
     rank_data = get_rank_data(user["rank"])
 
+    prev_seen = parse_datetime(user.get("last_seen_at"))
+
     new_streak, streak_bonus = update_streak(chat_id, user_id)
     pet_income = collect_pet_income(chat_id, user_id)
+    channel_income = claim_channel_bonus_pending(chat_id, user_id) if prev_seen else 0
     user = get_user(chat_id, user_id)
+
+    away_block = None
+    if prev_seen and (pet_income > 0 or channel_income > 0):
+        away_block = away_report_text((datetime.now() - prev_seen).total_seconds(),
+                                      pet_income, channel_income)
 
     text = f"""👋 **Привет, {get_display_name(user)}!**
 
@@ -88,9 +126,11 @@ def cmd_start(chat_id, user_id, username):
 🤝 Приглашений: **{user['invites_total']}**
 🔥 Серия входов: **{new_streak}** дней"""
 
+    if away_block:
+        text += f"\n\n{away_block}"
     if streak_bonus > 0:
         text += f"\n🎁 Бонус за серию: **+{streak_bonus}** монет!"
-    if pet_income > 0:
+    if pet_income > 0 and not away_block:
         text += f"\n🐾 Доход от питомцев: **+{pet_income}** монет!"
 
     hint = invite_hint_for(user)
@@ -1402,6 +1442,10 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     user = touch_user(chat_id, user_id, username)
     if not user: return None
 
+    # 💤 Отчёт «Пока тебя не было»: время отсутствия считаем до обновления last_seen_at
+    prev_seen = parse_datetime(user.get("last_seen_at"))
+    away_seconds = (datetime.now() - prev_seen).total_seconds() if prev_seen else 0
+
     if user.get("mute_until"):
         mute_time = parse_datetime(user["mute_until"])
         if mute_time and mute_time > datetime.now():
@@ -1447,10 +1491,19 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
                 return None
 
     # Уведомления объединяем в одно сообщение (меньше исходящих запросов)
+    parts = []
+    # 💤 Отчёт «Пока тебя не было» (только если отсутствие было заметным)
+    if prev_seen and away_seconds >= AWAY_REPORT.get("min_minutes", 15) * 60:
+        pet_income = collect_pet_income(chat_id, user_id)
+        channel_income = claim_channel_bonus_pending(chat_id, user_id)
+        away_block = away_report_text(away_seconds, pet_income, channel_income)
+        if away_block:
+            parts.append(away_block)
+
     new_achs = check_achievements(chat_id, user_id, user=user)
     new_rank = check_and_promote_rank(chat_id, user_id, user=user)
 
-    parts = _achievement_lines(new_achs)
+    parts += _achievement_lines(new_achs)
     if new_rank:
         parts.append(
             f"🎉 **{get_user_name(user)}**, ты повышен до {new_rank['icon']} **{new_rank['name']}**!\n"

@@ -125,6 +125,11 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_subscribed BOOLEAN DEFAULT FALSE")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_first_bonus BOOLEAN DEFAULT FALSE")
+            # Отчёт «Пока тебя не было»: последняя активность и накопленный бонус канала
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_pending INTEGER DEFAULT 0")
+            cur.execute("""UPDATE users SET last_seen_at = COALESCE(last_message_at, joined_at, NOW())
+                WHERE last_seen_at IS NULL""")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
 
 
@@ -228,15 +233,40 @@ def unsubscribe_channel(chat_id, user_id):
 
 def grant_daily_channel_bonus(amount=1000):
     """Автоматически начисляет ежедневный бонус всем подписанным на канал (не чаще раза в день).
+    Сумма копится в channel_bonus_pending — чтобы игрок увидел отчёт «Пока тебя не было».
     Возвращает число пользователей, которым начислено."""
     today = datetime.now().date().isoformat()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s
+            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s,
+                channel_bonus_pending = COALESCE(channel_bonus_pending, 0) + %s
                 WHERE channel_subscribed = TRUE
                   AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
-                        (amount, today, today))
+                        (amount, today, amount, today))
             return cur.rowcount
+
+
+def touch_last_seen(chat_id, user_id):
+    """Запоминает время последней активности игрока (для отчёта «Пока тебя не было»)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET last_seen_at = %s WHERE chat_id=%s AND user_id=%s",
+                        (datetime.now(), str(chat_id), str(user_id)))
+
+
+def claim_channel_bonus_pending(chat_id, user_id):
+    """Возвращает накопленный ежедневный бонус канала и обнуляет счётчик."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT channel_bonus_pending FROM users
+                WHERE chat_id=%s AND user_id=%s FOR UPDATE""",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            pending = (row["channel_bonus_pending"] if row else 0) or 0
+            if pending > 0:
+                cur.execute("UPDATE users SET channel_bonus_pending = 0 WHERE chat_id=%s AND user_id=%s",
+                            (str(chat_id), str(user_id)))
+            return pending
 
 
 def set_rank(chat_id, user_id, rank_name):

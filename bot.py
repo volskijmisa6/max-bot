@@ -28,7 +28,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
-                      grant_daily_channel_bonus, get_message_author)
+                      grant_daily_channel_bonus, get_message_author, touch_last_seen)
 from config import RANKS, PETS, ANTISPAM
 from antispam import antispam
 from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
@@ -386,6 +386,7 @@ def _process_update(data):
 
             if user_id and callback_data and chat_id:
                 reply = handle_callback(chat_id, user_id, callback_data)
+                touch_last_seen(chat_id, user_id)
                 if reply:
                     if isinstance(reply, dict):
                         api_send(chat_id, reply["text"], buttons=reply.get("buttons"), callback_id=callback_id)
@@ -750,6 +751,7 @@ def _process_update(data):
             else:
                 on_message(chat_id, user_id, text, username=username, message_id=current_message_id,
                            api_send_func=api_send, api_delete_func=api_delete)
+                touch_last_seen(chat_id, user_id)
                 return
 
         elif update_type == "user_added":
@@ -782,6 +784,9 @@ def _process_update(data):
                 if removed_id:
                     main_chat = os.getenv("MAIN_CHAT_ID", "-81561236299954")
                     on_channel_unsubscribe(main_chat, str(removed_id))
+
+        if update_type in ("message_created", "bot_started") and user_id and chat_id:
+            touch_last_seen(chat_id, user_id)
 
         if reply:
             if isinstance(reply, dict):

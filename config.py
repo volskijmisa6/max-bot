@@ -5,6 +5,11 @@ ECONOMY = {
     "invite_royalty_per_rank": 50,
 }
 
+# Отчёт «Пока тебя не было»: пассивный доход за время отсутствия
+AWAY_REPORT = {
+    "min_minutes": 15,  # с какого отсутствия показывать отчёт при сообщении в чат
+}
+
 # 15 Ролей
 RANKS = [
     {"id": 0,  "name": "Новичок",              "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
