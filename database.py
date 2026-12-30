@@ -32,9 +32,6 @@ def init_db():
                     rank TEXT DEFAULT 'Новичок',
                     invites_total INTEGER DEFAULT 0,
                     mute_until TIMESTAMP,
-                    decor_color TEXT DEFAULT '',
-                    decor_frame TEXT DEFAULT '',
-                    decor_title TEXT DEFAULT '',
                     last_daily_claim DATE,
                     messages_today INTEGER DEFAULT 0,
                     last_message_at TIMESTAMP,
@@ -93,24 +90,19 @@ def init_db():
                     UNIQUE(chat_id, user_id, pet_type)
                 );
 
-                CREATE TABLE IF NOT EXISTS auction (
-                    id SERIAL PRIMARY KEY,
-                    chat_id TEXT NOT NULL,
-                    item_name TEXT NOT NULL,
-                    item_type TEXT NOT NULL,
-                    item_id TEXT NOT NULL,
-                    current_bid INTEGER DEFAULT 0,
-                    current_bidder TEXT,
-                    ends_at TIMESTAMP NOT NULL,
-                    status TEXT DEFAULT 'active'
-                );
-
                 CREATE TABLE IF NOT EXISTS lottery_tickets (
                     id SERIAL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
                     date TEXT NOT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+
+                CREATE TABLE IF NOT EXISTS lottery_draws (
+                    chat_id TEXT NOT NULL,
+                    date TEXT NOT NULL,
+                    drawn_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (chat_id, date)
                 );
 
                 CREATE TABLE IF NOT EXISTS spam_strikes (
@@ -125,9 +117,17 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_subscribed BOOLEAN DEFAULT FALSE")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_first_bonus BOOLEAN DEFAULT FALSE")
-            # Отчёт «Пока тебя не было»: последняя активность и накопленный бонус канала
+            # Отчёт «Пока тебя не было»: последняя активность и накопленные бонусы
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_pending INTEGER DEFAULT 0")
+            # Ежедневный бонус ранга (daily_coins): когда начислен за сегодня и сколько накоплено для отчёта
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_bonus_date DATE")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_bonus_pending INTEGER DEFAULT 0")
+            # Ежедневный бесплатный «Сундук дня»
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_chest_date DATE")
+            # Недельный лидерборд: сообщения за текущую неделю и дата начала недели (понедельник)
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_messages INTEGER DEFAULT 0")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_start DATE")
             cur.execute("""UPDATE users SET last_seen_at = COALESCE(last_message_at, joined_at, NOW())
                 WHERE last_seen_at IS NULL""")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
@@ -200,18 +200,6 @@ def spend(chat_id, user_id, amount):
             return cur.rowcount > 0
 
 
-def claim_channel_bonus(chat_id, user_id, amount=500):
-    """Награда за подписку на канал — не чаще раза в день. True, если начислено."""
-    today = datetime.now().date().isoformat()
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s
-                WHERE chat_id=%s AND user_id=%s
-                  AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
-                        (amount, today, str(chat_id), str(user_id), today))
-            return cur.rowcount > 0
-
-
 def subscribe_channel(chat_id, user_id):
     """Отметить подписку на канал. Возвращает True, если подписка отмечена впервые."""
     with get_conn() as conn:
@@ -267,6 +255,62 @@ def claim_channel_bonus_pending(chat_id, user_id):
                 cur.execute("UPDATE users SET channel_bonus_pending = 0 WHERE chat_id=%s AND user_id=%s",
                             (str(chat_id), str(user_id)))
             return pending
+
+
+def grant_daily_rank_bonus():
+    """Ежедневно начисляет бонус ранга (daily_coins из RANKS) всем, кому он положен.
+    Сумма копится в rank_bonus_pending — для отчёта «Пока тебя не было».
+    Возвращает число пользователей, которым начислено."""
+    from config import RANKS
+    today = datetime.now().date().isoformat()
+    total = 0
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            for r in RANKS:
+                amount = r.get("daily_coins") or 0
+                if amount <= 0:
+                    continue
+                cur.execute("""UPDATE users SET balance = balance + %s, rank_bonus_date = %s,
+                    rank_bonus_pending = COALESCE(rank_bonus_pending, 0) + %s
+                    WHERE rank = %s
+                      AND (rank_bonus_date IS NULL OR rank_bonus_date::text <> %s)""",
+                            (amount, today, amount, r["name"], today))
+                total += cur.rowcount
+    return total
+
+
+def claim_rank_bonus_pending(chat_id, user_id):
+    """Возвращает накопленный бонус ранга и обнуляет счётчик."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT rank_bonus_pending FROM users
+                WHERE chat_id=%s AND user_id=%s FOR UPDATE""",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            pending = (row["rank_bonus_pending"] if row else 0) or 0
+            if pending > 0:
+                cur.execute("UPDATE users SET rank_bonus_pending = 0 WHERE chat_id=%s AND user_id=%s",
+                            (str(chat_id), str(user_id)))
+            return pending
+
+
+def open_daily_chest(chat_id, user_id):
+    """Бесплатный «Сундук дня» (одно открытие в сутки).
+    Возвращает награду в монетах или 0, если сундук сегодня уже открыт."""
+    from config import DAILY_CHEST
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET daily_chest_date = %s
+                WHERE chat_id=%s AND user_id=%s
+                  AND (daily_chest_date IS NULL OR daily_chest_date::text <> %s)
+                RETURNING user_id""",
+                        (today, str(chat_id), str(user_id), today))
+            if not cur.fetchone():
+                return 0
+    reward = random.randint(DAILY_CHEST["min"] // 10, DAILY_CHEST["max"] // 10) * 10
+    add_balance(chat_id, user_id, reward)
+    return reward
 
 
 def set_rank(chat_id, user_id, rank_name):
@@ -327,21 +371,6 @@ def reset_spam_strikes(chat_id, user_id):
                         (str(chat_id), str(user_id)))
 
 
-def get_spam_strikes(chat_id, user_id):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT strikes, last_strike_at FROM spam_strikes WHERE chat_id=%s AND user_id=%s",
-                        (str(chat_id), str(user_id)))
-            return cur.fetchone()
-
-
-def update_decor(chat_id, user_id, decor_type, decor_value):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(f"UPDATE users SET decor_{decor_type}=%s WHERE chat_id=%s AND user_id=%s",
-                        (decor_value, str(chat_id), str(user_id)))
-
-
 def update_streak(chat_id, user_id):
     from config import STREAK_BONUSES
     today = datetime.now().date().isoformat()
@@ -388,7 +417,7 @@ def record_message(chat_id, user_id, user=None):
     • бусты читаются из строки пользователя, без дополнительных запросов;
     • один UPDATE ... RETURNING вместо SELECT+UPDATE+сброс лимита.
     Возвращает (coins, обновлённая_строка_пользователя)."""
-    from config import ECONOMY, ANTIFARM
+    from config import ECONOMY, ANTIFARM, GOLDEN_HOUR
     today = datetime.now().date().isoformat()
     now = datetime.now()
 
@@ -421,16 +450,29 @@ def record_message(chat_id, user_id, user=None):
 
     coins = ECONOMY["message_coins"] * (2 if "msg_x2" in active_boosts else 1)
 
+    # 🔥 Золотой час: x2 монеты за сообщения
+    if GOLDEN_HOUR.get("start", 20) <= now.hour < GOLDEN_HOUR.get("end", 21):
+        coins *= GOLDEN_HOUR.get("multiplier", 2)
+
+    # 📅 Недельный лидерборд: счётчик сообщений за текущую неделю (с понедельника)
+    monday = (now.date() - timedelta(days=now.weekday())).isoformat()
+    week_messages = user.get("week_messages") or 0
+    if str(user.get("week_start") or "") != monday:
+        week_messages = 0
+
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""UPDATE users SET 
                 balance = balance + %s,
                 messages_today = %s,
                 last_daily_claim = %s,
-                last_message_at = %s
+                last_message_at = %s,
+                week_messages = %s,
+                week_start = %s
                 WHERE chat_id=%s AND user_id=%s
                 RETURNING *""",
-                        (coins, messages_today + 1, today, now, str(chat_id), str(user_id)))
+                        (coins, messages_today + 1, today, now, week_messages + 1, monday,
+                         str(chat_id), str(user_id)))
             updated = cur.fetchone()
             return coins, updated
 
@@ -700,13 +742,6 @@ def claim_all_quests_reward(chat_id, user_id):
     }
 
 
-# === СТАРЫЕ ФУНКЦИИ (для совместимости) ===
-
-def claim_quest_reward(chat_id, user_id, quest_idx):
-    """Старая функция — теперь используется claim_all_quests_reward."""
-    return None
-
-
 def get_user_pets(chat_id, user_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -830,41 +865,6 @@ def has_active_boost(chat_id, user_id, boost_id):
     return boost_id in boosts
 
 
-# === АУКЦИОН ===
-def get_active_auction(chat_id):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""SELECT * FROM auction 
-                WHERE chat_id=%s AND status='active' AND ends_at > NOW()
-                ORDER BY ends_at DESC LIMIT 1""", (str(chat_id),))
-            return cur.fetchone()
-
-
-def place_bid(chat_id, user_id, amount):
-    auction = get_active_auction(chat_id)
-    if not auction:
-        return False, "Сейчас нет активного аукциона"
-
-    if amount <= auction["current_bid"]:
-        return False, f"Ставка должна быть больше {auction['current_bid']}"
-
-    user = get_user(chat_id, user_id)
-    if user["balance"] < amount:
-        return False, "Недостаточно монет"
-
-    if auction["current_bidder"]:
-        add_balance(chat_id, auction["current_bidder"], auction["current_bid"])
-
-    spend(chat_id, user_id, amount)
-
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""UPDATE auction SET current_bid = %s, current_bidder = %s 
-                WHERE id = %s""", (amount, str(user_id), auction["id"]))
-
-    return True, f"Ставка {amount} принята!"
-
-
 # === ЛОТЕРЕЯ ===
 def buy_lottery_ticket(chat_id, user_id):
     from config import LOTTERY
@@ -951,6 +951,27 @@ def draw_lottery(chat_id):
             return winners
 
 
+def get_lottery_chats_to_draw():
+    """Чаты, где за сегодня есть купленные билеты, а розыгрыш ещё не проводился."""
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT DISTINCT t.chat_id FROM lottery_tickets t
+                WHERE t.date = %s AND NOT EXISTS (
+                    SELECT 1 FROM lottery_draws d WHERE d.chat_id = t.chat_id AND d.date = %s)""",
+                        (today, today))
+            return [row["chat_id"] for row in cur.fetchall()]
+
+
+def mark_lottery_drawn(chat_id):
+    """Отмечает, что розыгрыш лотереи за сегодня в этом чате уже проведён."""
+    today = datetime.now().date().isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO lottery_draws (chat_id, date) VALUES (%s, %s)
+                ON CONFLICT (chat_id, date) DO NOTHING""", (str(chat_id), today))
+
+
 # === ДОСТИЖЕНИЯ ===
 def check_achievements(chat_id, user_id, user=None):
     from config import ACHIEVEMENTS
@@ -999,8 +1020,6 @@ def check_achievement_condition(chat_id, user_id, key, user):
     if key == "gifter": return (user["gifts_sent"] or 0) >= 10
     if key == "boost_user": return (user["boosts_count"] or 0) >= 5
     if key == "lottery_winner": return (user["lottery_wins"] or 0) >= 1
-    if key == "decorator":
-        return sum(1 for t in ["color", "frame", "title"] if user.get(f"decor_{t}")) >= 3
     if key == "rank_5":
         return _rank_index(user.get("rank")) >= 4
     if key == "rank_10":

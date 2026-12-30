@@ -111,18 +111,6 @@ LOTTERY = {
     "third_place_percent": 5,
 }
 
-# Аукцион
-AUCTION = {
-    "start_day": 0,
-    "start_hour": 18,
-    "duration_hours": 24,
-    "rare_items": [
-        {"name": "Алмазный ник", "type": "color", "id": "color_diamond", "min_bid": 5000},
-        {"name": "Платиновая рамка", "type": "frame", "id": "frame_platinum", "min_bid": 3000},
-        {"name": "Титул 'Избранный'", "type": "title", "id": "title_chosen", "min_bid": 4000},
-    ]
-}
-
 # Достижения
 ACHIEVEMENTS = {
     "first_coin":    {"name": "Первая монета",       "desc": "Заработай первую монету",         "icon": "💰", "reward": 50},
@@ -143,7 +131,7 @@ ACHIEVEMENTS = {
     "pet_collector": {"name": "Ноев ковчег",         "desc": "Собери 5 разных питомцев",        "icon": "🐾", "reward": 5000},
     "chest_opener":  {"name": "Кладоискатель",       "desc": "Открой 10 сундуков",              "icon": "📦", "reward": 300},
     "gifter":        {"name": "Щедрая душа",         "desc": "Сделай 10 подарков",              "icon": "🎁", "reward": 500},
-    "decorator":     {"name": "Модник",              "desc": "Купи 3 предмета декора",          "icon": "🎨", "reward": 400},
+
     "rank_5":        {"name": "Специалист",          "desc": "Достигни ранга Специалист",       "icon": "🏅", "reward": 500},
     "rank_10":       {"name": "Модератор",           "desc": "Достигни ранга Модератор",        "icon": "🏅", "reward": 2000},
     "lottery_winner":{"name": "Счастливчик",         "desc": "Выиграй в лотерею",               "icon": "🎟️", "reward": 1000},
@@ -155,6 +143,12 @@ ANTIFARM = {
     "daily_message_limit": 50,
     "message_cd": 5,
 }
+
+# Ежедневный бесплатный «Сундук дня»: одно открытие в сутки
+DAILY_CHEST = {"min": 50, "max": 500}
+
+# «Золотой час»: x2 монеты за сообщения (часы по времени сервера)
+GOLDEN_HOUR = {"start": 20, "end": 21, "multiplier": 2}
 
 # Железная защита от спама (antispam.py)
 ANTISPAM = {
@@ -185,6 +179,7 @@ GAMES = {
     "quiz_ttl_sec": 180,
     "quiz_cooldown_sec": 180,   # пауза между викторинами в чате (анти-фарм)
     "quiz_daily_limit": 3,      # сколько наград за викторину может получить один игрок в день
+    "quiz_hours": [19, 21],     # авто-викторина по расписанию (часы по времени сервера)
     "guess_reward": 150,
     "guess_ttl_min": 10,
     "guess_cooldown_sec": 300,  # пауза перед следующей игрой «Угадай число» (анти-фарм)
@@ -197,9 +192,17 @@ GAMES = {
 
 # Ненавязчивые подсказки про приглашения (hints.py)
 INVITE_HINTS = {
-    "interval_hours": 4,  # как часто напоминать в чате
+    "interval_hours": 8,  # как часто напоминать в чате
     "night_start": 0,     # не писать с 00:00
     "night_end": 8,       # ... до 08:00
+}
+
+# Авто-рассылка о канале и приглашениях (hints.py).
+# Текст тот же, что у /инфо: /инфо — ручной вызов рассылки, дублирование задумано.
+PROMO = {
+    "interval_hours": 12,  # 2 раза в день
+    "night_start": 22,     # не писать с 22:00
+    "night_end": 8,        # ... до 08:00
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"

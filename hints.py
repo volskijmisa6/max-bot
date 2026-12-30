@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime
 
-from config import INVITE_HINTS, ECONOMY
+from config import INVITE_HINTS, ECONOMY, PROMO
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +74,22 @@ def hourly_promo_buttons():
     ]
 
 
-def start_hourly_promo(chat_id, api_send, interval_seconds=600):
-    """Фоновый поток: каждые 10 минут шлёт в чат рекламу канала и приглашение участников."""
+def start_hourly_promo(chat_id, api_send, interval_hours=None):
+    """Фоновый поток: реклама канала и приглашений 1–2 раза в день, не ночью.
+    Тот же текст по-прежнему можно вызвать вручную командой /инфо."""
+    if interval_hours is None:
+        interval_hours = PROMO.get("interval_hours", 12)
+
     def run():
         while True:
-            time.sleep(interval_seconds)
+            time.sleep(interval_hours * 3600)
             try:
+                hour = datetime.now().hour
+                if hour >= PROMO.get("night_start", 22) or hour < PROMO.get("night_end", 8):
+                    continue
                 api_send(chat_id, HOURLY_PROMO, buttons=hourly_promo_buttons())
             except Exception as e:
-                logger.error(f"[HOURLY] Ошибка: {e}")
+                logger.error(f"[PROMO] Ошибка: {e}")
 
-    threading.Thread(target=run, daemon=True, name="hourly-promo").start()
-    logger.info(f"[HOURLY] Рассылка запущена (интервал {interval_seconds} с)")
+    threading.Thread(target=run, daemon=True, name="promo-loop").start()
+    logger.info(f"[PROMO] Рассылка о канале: каждые {interval_hours} ч, с паузой ночью")

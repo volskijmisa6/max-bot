@@ -11,26 +11,28 @@ from concurrent.futures import ThreadPoolExecutor
 from requests.adapters import HTTPAdapter
 from flask import Flask, request, jsonify
 
-from handlers import (cmd_start, cmd_shop, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
+from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_who_reply, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
                       cmd_duel, cmd_my_rank, cmd_channel_bonus,
                       cmd_channel,
-                      cmd_gift, cmd_gift_reply, cmd_top, cmd_achievements,
+                      cmd_gift, cmd_gift_reply, cmd_top, cmd_top_week, cmd_achievements,
                       cmd_pet_buy, cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
                       cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
                       casino_dice_guess, casino_slots_play, CHANNEL_URL, CHANNEL_BONUS,
-                      on_channel_subscribe, on_channel_unsubscribe)
+                      on_channel_subscribe, on_channel_unsubscribe, lottery_results_text)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
-                      grant_daily_channel_bonus, get_message_author, touch_last_seen)
-from config import RANKS, PETS, ANTISPAM
+                      grant_daily_channel_bonus, grant_daily_rank_bonus, get_message_author, touch_last_seen,
+                      get_lottery_chats_to_draw, draw_lottery, mark_lottery_drawn)
+from config import RANKS, PETS, ANTISPAM, GAMES
 from antispam import antispam
+import games
 from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
 import threading
 
@@ -437,12 +439,12 @@ def _process_update(data):
                 reply = cmd_start(chat_id, user_id, username)
             elif text.startswith("/профиль"):
                 reply = cmd_profile(chat_id, user_id)
-            elif text.startswith("/магазин"):
-                reply = cmd_shop(chat_id, user_id)
             elif text.startswith("/помощь") or text.startswith("/help"):
                 reply = cmd_help(chat_id, user_id)
             elif text.startswith("/квесты"):
                 reply = cmd_quests(chat_id, user_id)
+            elif text.startswith("/топ недели") or text.startswith("/топ_недели"):
+                reply = cmd_top_week(chat_id, user_id)
             elif text.startswith("/топ"):
                 reply = cmd_top(chat_id, user_id)
             elif text.startswith("/достижения"):
@@ -800,15 +802,57 @@ def _process_update(data):
         logger.error(f"[UPDATE] EXCEPTION: {e}", exc_info=True)
 
 
-def channel_bonus_daily_loop(interval_seconds=60):
-    """Фоновый поток: раз в минуту начисляет 500 монет подписчикам канала, кому ещё не выдано за сегодня."""
+def daily_bonuses_loop(interval_seconds=60):
+    """Фоновый поток: раз в минуту начисляет ежедневные бонусы — подписчикам канала (CHANNEL_BONUS)
+    и бонус ранга (daily_coins из RANKS), кому ещё не выдано за сегодня."""
     while True:
         try:
             granted = grant_daily_channel_bonus(CHANNEL_BONUS)
             if granted:
                 logger.info(f"[CHANNEL] Ежедневный бонус +{CHANNEL_BONUS} начислен подписчикам: {granted}")
+            rank_granted = grant_daily_rank_bonus()
+            if rank_granted:
+                logger.info(f"[RANK] Ежедневный бонус ранга начислен: {rank_granted}")
         except Exception as e:
-            logger.error(f"[CHANNEL] Ошибка автоначисления: {e}")
+            logger.error(f"[BONUS] Ошибка автоначисления: {e}")
+        time.sleep(interval_seconds)
+
+
+def lottery_auto_draw_loop(interval_seconds=60):
+    """Фоновый поток: ежедневный авто-розыгрыш лотереи в LOTTERY['draw_hour'] (20:00).
+    Розыгрыш проходит один раз в день на чат; результат отправляется в чат."""
+    from config import LOTTERY
+    draw_hour = LOTTERY.get("draw_hour", 20)
+    while True:
+        try:
+            if datetime.now().hour >= draw_hour:
+                for chat_id in get_lottery_chats_to_draw():
+                    winners = draw_lottery(chat_id)
+                    mark_lottery_drawn(chat_id)
+                    if winners:
+                        api_send(chat_id, lottery_results_text(chat_id, winners))
+        except Exception as e:
+            logger.error(f"[LOTTERY] Ошибка автозыгрыша: {e}")
+        time.sleep(interval_seconds)
+
+
+def quiz_schedule_loop(chat_id, api_send, interval_seconds=60):
+    """Фоновый поток: авто-викторина в часы из GAMES['quiz_hours'] (19:00 и 21:00).
+    В каждый час — одна попытка запуска; если викторина уже идёт, пропускаем."""
+    hours = GAMES.get("quiz_hours") or []
+    last_key = None
+    while True:
+        try:
+            now = datetime.now()
+            key = f"{now.date().isoformat()}-{now.hour}"
+            if now.hour in hours and key != last_key:
+                last_key = key
+                if not games.quiz_active(chat_id):
+                    reply = cmd_quiz(chat_id, "0")
+                    if isinstance(reply, dict):
+                        api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
+        except Exception as e:
+            logger.error(f"[QUIZ] Ошибка автозапуска викторины: {e}")
         time.sleep(interval_seconds)
 
 
@@ -818,17 +862,31 @@ try:
 except Exception as e:
     logger.error(f"[HINTS] Не удалось запустить напоминания: {e}")
 
-# Реклама канала и приглашений (/инфо) каждые 10 минут (фоновый поток)
+# Авто-рассылка о канале и приглашениях: 2 раза в день, не ночью (фоновый поток; /инфо — вручную)
 try:
     start_hourly_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
 except Exception as e:
-    logger.error(f"[HOURLY] Не удалось запустить рассылку: {e}")
+    logger.error(f"[PROMO] Не удалось запустить рассылку: {e}")
 
-# Ежедневное автоначисление 500 монет подписчикам канала (фоновый поток)
+# Ежедневное автоначисление: бонус канала + бонус ранга (фоновый поток)
 try:
-    threading.Thread(target=channel_bonus_daily_loop, daemon=True, name="channel-bonus-daily").start()
+    threading.Thread(target=daily_bonuses_loop, daemon=True, name="daily-bonuses").start()
 except Exception as e:
-    logger.error(f"[CHANNEL] Не удалось запустить автоначисление: {e}")
+    logger.error(f"[BONUS] Не удалось запустить автоначисление: {e}")
+
+# Ежедневный авто-розыгрыш лотереи в 20:00 (фоновый поток)
+try:
+    threading.Thread(target=lottery_auto_draw_loop, daemon=True, name="lottery-auto-draw").start()
+except Exception as e:
+    logger.error(f"[LOTTERY] Не удалось запустить автозыгрыш: {e}")
+
+# Авто-викторина по расписанию (GAMES['quiz_hours']) (фоновый поток)
+try:
+    threading.Thread(target=quiz_schedule_loop,
+                     args=(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send),
+                     daemon=True, name="quiz-schedule").start()
+except Exception as e:
+    logger.error(f"[QUIZ] Не удалось запустить расписание викторин: {e}")
 
 
 if __name__ == "__main__":

@@ -4,14 +4,15 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       init_daily_quests, get_user_quests, update_quest_progress,
                       replace_quest, claim_all_quests_reward,
                       get_user_pets, buy_pet, feed_pet, collect_pet_income,
-                      get_active_auction, place_bid, check_achievements, get_all_users,
+                      check_achievements, get_all_users,
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
+                      mark_lottery_drawn,
                       reset_spam_strikes, subscribe_channel, unsubscribe_channel,
-                      claim_channel_bonus_pending)
+                      claim_channel_bonus_pending, claim_rank_bonus_pending, open_daily_chest)
 from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
-                    AWAY_REPORT)
+                    AWAY_REPORT, DAILY_CHEST, GOLDEN_HOUR)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -36,17 +37,7 @@ def with_back(text, back_payload="back_to_start"):
 
 
 def get_display_name(user):
-    name = user.get("username") or f"ID:{user.get('user_id', '?')}"
-
-    # Добавляем префикс, если куплен
-    if user.get("decor_prefix"):
-        name = user["decor_prefix"] + name
-
-    # Добавляем суффикс, если куплен
-    if user.get("decor_suffix"):
-        name = name + user["decor_suffix"]
-
-    return name
+    return user.get("username") or f"ID:{user.get('user_id', '?')}"
 
 
 def get_user_name(user):
@@ -75,9 +66,9 @@ def fmt_away(seconds):
     return f"{days} дн" + (f" {hours} ч" if hours else "")
 
 
-def away_report_text(away_seconds, pet_income=0, channel_income=0):
+def away_report_text(away_seconds, pet_income=0, channel_income=0, rank_income=0):
     """Блок «Пока тебя не было...» с разбивкой пассивного дохода. None, если дохода не было."""
-    total = (pet_income or 0) + (channel_income or 0)
+    total = (pet_income or 0) + (channel_income or 0) + (rank_income or 0)
     if total <= 0:
         return None
     lines = [f"💤 **Пока тебя не было ({fmt_away(away_seconds)}), ты заработал +{total} монет:**"]
@@ -85,6 +76,8 @@ def away_report_text(away_seconds, pet_income=0, channel_income=0):
         lines.append(f"• 🐾 Питомцы: **+{pet_income}**")
     if channel_income:
         lines.append(f"• 📢 Бонус канала: **+{channel_income}**")
+    if rank_income:
+        lines.append(f"• 🏅 Бонус ранга: **+{rank_income}**")
     return "\n".join(lines)
 
 
@@ -112,12 +105,13 @@ def cmd_start(chat_id, user_id, username):
     new_streak, streak_bonus = update_streak(chat_id, user_id)
     pet_income = collect_pet_income(chat_id, user_id)
     channel_income = claim_channel_bonus_pending(chat_id, user_id) if prev_seen else 0
+    rank_income = claim_rank_bonus_pending(chat_id, user_id) if prev_seen else 0
     user = get_user(chat_id, user_id)
 
     away_block = None
-    if prev_seen and (pet_income > 0 or channel_income > 0):
+    if prev_seen and (pet_income > 0 or channel_income > 0 or rank_income > 0):
         away_block = away_report_text((datetime.now() - prev_seen).total_seconds(),
-                                      pet_income, channel_income)
+                                      pet_income, channel_income, rank_income)
 
     text = f"""👋 **Привет, {get_display_name(user)}!**
 
@@ -141,6 +135,7 @@ def cmd_start(chat_id, user_id, username):
                  f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
 
     buttons = [
+        [{"type": "callback", "text": "🎁 Сундук дня", "payload": "daily_chest"}],
         [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
         [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
         [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
@@ -154,6 +149,14 @@ def cmd_start(chat_id, user_id, username):
         [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
     return {"text": text, "buttons": buttons}
+
+
+def cmd_daily_chest(chat_id, user_id):
+    """Бесплатный «Сундук дня» — одно открытие в сутки."""
+    reward = open_daily_chest(chat_id, user_id)
+    if reward <= 0:
+        return with_back("🎁 Сундук дня уже открыт! Следующий — завтра.")
+    return with_back(f"🎁 **Сундук дня!**\n\n✨ Выпало: **+{reward}** монет!\nПриходи завтра за новым.")
 
 
 def cmd_profile(chat_id, user_id):
@@ -187,21 +190,6 @@ def cmd_profile(chat_id, user_id):
         text += "\n\n👑 Максимальный ранг достигнут!"
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
-
-
-def cmd_shop(chat_id, user_id):
-    user = get_user(chat_id, user_id)
-
-    text = f"""🛍 **Магазин**
-💰 Баланс: **{user['balance']}** монет
-
-Выбери категорию:"""
-
-    buttons = [
-        [{"type": "callback", "text": "🏆 Ранги", "payload": "rank_shop"}],
-        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
-    ]
-    return {"text": text, "buttons": buttons}
 
 
 def cmd_rank_shop(chat_id, user_id):
@@ -747,7 +735,32 @@ def cmd_top(chat_id, user_id):
     for i, u in enumerate(top_workers[:5], 1):
         text += f"{i}. {get_user_name(u)} — **{u['work_count'] or 0}** смен\n"
 
-    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+    return {"text": text, "buttons": [[{"type": "callback", "text": "📅 Топ недели", "payload": "top_week"}],
+                                      [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+
+
+def cmd_top_week(chat_id, user_id):
+    """Недельный лидерборд активности: сообщения с понедельника; №1 — «Король чата недели»."""
+    today = datetime.now().date()
+    monday = (today - timedelta(days=today.weekday())).isoformat()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT user_id, username, week_messages FROM users
+                WHERE chat_id=%s AND week_start=%s AND week_messages > 0
+                ORDER BY week_messages DESC LIMIT 10""", (str(chat_id), monday))
+            top = cur.fetchall()
+
+    buttons = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
+    if not top:
+        return {"text": "📅 **Топ недели**\n\nНа этой неделе ещё никто не писал — стань первым!",
+                "buttons": buttons}
+
+    text = "📅 **ТОП НЕДЕЛИ** (сообщения с понедельника)\n\n"
+    for i, u in enumerate(top, 1):
+        crown = " 👑" if i == 1 else ""
+        text += f"{i}. {get_user_name(u)} — **{u['week_messages']}** сообщ.{crown}\n"
+    text += f"\n👑 Король чата недели: **{get_user_name(top[0])}**"
+    return {"text": text, "buttons": buttons}
 
 
 def cmd_achievements(chat_id, user_id):
@@ -775,15 +788,18 @@ def cmd_help(chat_id, user_id):
 
 💰 **Заработок монет:**
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
+• 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): x{GOLDEN_HOUR['multiplier']} монеты за сообщения
+• 🎁 Сундук дня: бесплатно раз в день
 • {invite_line}
 • 💼 Работа: от 30 до 250 монет
 • 📜 Квесты: 50-400 монет (×множитель ранга)
 • 🎰 Казино: рискни и выиграй!
 • 📦 Сундуки: случайные награды
 • 🐾 Питомцы: пассивный доход
+• 🏅 Бонус ранга: начисляется каждый день автоматически
 • 🔥 Серия входов: бонусы до 10000 монет
 • ⚡ Бусты: временные улучшения
-• 🎟️ Лотерея: ежедневный розыгрыш
+• 🎟️ Лотерея: ежедневный розыгрыш в {LOTTERY['draw_hour']}:00
 • 🏆 Магазин рангов: купи ранг за монеты!
 
 🎮 **Команды:**
@@ -791,6 +807,7 @@ def cmd_help(chat_id, user_id):
 • `/профиль` — Твой профиль
 • `/квесты` — Ежедневные задания
 • `/топ` — Рейтинг игроков
+• `/топ недели` — Рейтинг активности за неделю
 • `/достижения` — Твои ачивки
 • `/подарок <ID> <сумма>` — Подарить монеты (или ответь на сообщение + `/подарок <сумма>`)
 • `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
@@ -1183,6 +1200,19 @@ def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
 Теперь он имеет полный контроль над ботом (выдача монет, назначение ролей, статистика)."""
 
 
+def lottery_results_text(chat_id, winners):
+    """Текст результатов лотереи (для ручного /розыгрыш и авто-розыгрыша в 20:00)."""
+    if not winners:
+        return "🎟️ Сегодня никто не купил билетов на лотерею."
+    text = "🎉 **Результаты лотереи!**\n\n"
+    for i, (winner_id, prize) in enumerate(winners, 1):
+        winner = get_user(chat_id, winner_id)
+        name = get_user_name(winner) if winner else f"ID:{winner_id}"
+        place = ["1-е", "2-е", "3-е"][i - 1]
+        text += f"{place} место: **{name}** — **+{prize}** монет! 🏆\n"
+    return text
+
+
 def cmd_draw_lottery(chat_id, user_id):
     if not is_bot_owner(user_id, chat_id):
         return "❌ Только владелец может запускать розыгрыш!"
@@ -1190,15 +1220,8 @@ def cmd_draw_lottery(chat_id, user_id):
     winners = draw_lottery(chat_id)
     if not winners:
         return "🎟️ Сегодня никто не купил билетов на лотерею."
-
-    text = "🎉 **Результаты лотереи!**\n\n"
-    for i, (winner_id, prize) in enumerate(winners, 1):
-        winner = get_user(chat_id, winner_id)
-        name = get_user_name(winner) if winner else f"ID:{winner_id}"
-        place = ["1-е", "2-е", "3-е"][i - 1]
-        text += f"{place} место: **{name}** — **+{prize}** монет! 🏆\n"
-
-    return text
+    mark_lottery_drawn(chat_id)
+    return lottery_results_text(chat_id, winners)
 
 
 # ===== 🎲 Развлечения =====
@@ -1496,7 +1519,8 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
     if prev_seen and away_seconds >= AWAY_REPORT.get("min_minutes", 15) * 60:
         pet_income = collect_pet_income(chat_id, user_id)
         channel_income = claim_channel_bonus_pending(chat_id, user_id)
-        away_block = away_report_text(away_seconds, pet_income, channel_income)
+        rank_income = claim_rank_bonus_pending(chat_id, user_id)
+        away_block = away_report_text(away_seconds, pet_income, channel_income, rank_income)
         if away_block:
             parts.append(away_block)
 
@@ -1552,7 +1576,6 @@ def on_invite(chat_id, inviter_id, new_id, inviter_username=None, new_username=N
 
 def handle_callback(chat_id, user_id, callback_data):
     # Основные разделы
-    if callback_data == "shop": return cmd_shop(chat_id, user_id)
     if callback_data == "rank_shop": return cmd_rank_shop(chat_id, user_id)
     if callback_data == "profile": return cmd_profile(chat_id, user_id)
     if callback_data == "help": return cmd_help(chat_id, user_id)
@@ -1566,6 +1589,8 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "lottery": return cmd_lottery(chat_id, user_id)
     if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
     if callback_data == "work_locked": return with_back("❌ Эта профессия заблокирована. Повысь ранг!")
+    if callback_data == "daily_chest": return cmd_daily_chest(chat_id, user_id)
+    if callback_data == "top_week": return cmd_top_week(chat_id, user_id)
     if callback_data == "my_rank": return cmd_my_rank(chat_id, user_id)
     if callback_data == "channel_bonus": return cmd_channel_bonus(chat_id, user_id)
 

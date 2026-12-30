@@ -1,5 +1,4 @@
    flask
    requests
    gunicorn
-   schedule
    psycopg2-binary
