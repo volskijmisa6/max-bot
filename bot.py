@@ -16,11 +16,11 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_duel, cmd_channel,
                       cmd_gift, cmd_gift_reply, cmd_top, cmd_top_week, cmd_achievements,
                       cmd_transfer_owner,
-                      cmd_quests, cmd_work_menu, cmd_draw_lottery,
+                      cmd_quests, cmd_work_menu,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
                       casino_dice_guess, casino_slots_play, CHANNEL_BONUS,
-                      on_channel_subscribe, on_channel_unsubscribe, lottery_results_text,
+                      on_channel_subscribe, on_channel_unsubscribe,
                       cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
                       cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
                       cmd_journal, cmd_give_coins, cmd_set_title, mod_check)
@@ -29,7 +29,6 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       buy_pet,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
                       grant_daily_channel_bonus, grant_daily_rank_bonus, get_message_author, touch_last_seen,
-                      get_lottery_chats_to_draw, draw_lottery, mark_lottery_drawn,
                       has_perm, log_mod_action, find_stopword, get_stopwords)
 from config import RANKS, ANTISPAM, GAMES
 from antispam import antispam
@@ -907,10 +906,6 @@ def _process_update(data):
                         api_send(chat_id, stats["text"], buttons=stats.get("buttons"))
                     else:
                         api_send(chat_id, stats)
-            elif text.startswith("/розыгрыш"):
-                reply = cmd_draw_lottery(chat_id, user_id)
-                if reply: api_send(chat_id, reply)
-                reply = None
             elif text.startswith("/кто"):
                 link = message.get("link")
                 reply_message_id = None
@@ -1211,24 +1206,6 @@ def daily_bonuses_loop(interval_seconds=60):
         time.sleep(interval_seconds)
 
 
-def lottery_auto_draw_loop(interval_seconds=60):
-    """Фоновый поток: ежедневный авто-розыгрыш лотереи в LOTTERY['draw_hour'] (20:00).
-    Розыгрыш проходит один раз в день на чат; результат отправляется в чат."""
-    from config import LOTTERY
-    draw_hour = LOTTERY.get("draw_hour", 20)
-    while True:
-        try:
-            if datetime.now().hour >= draw_hour:
-                for chat_id in get_lottery_chats_to_draw():
-                    winners = draw_lottery(chat_id)
-                    mark_lottery_drawn(chat_id)
-                    if winners:
-                        api_send(chat_id, lottery_results_text(chat_id, winners))
-        except Exception as e:
-            logger.error(f"[LOTTERY] Ошибка автозыгрыша: {e}")
-        time.sleep(interval_seconds)
-
-
 def quiz_schedule_loop(chat_id, api_send, interval_seconds=60):
     """Фоновый поток: авто-викторина в часы из GAMES['quiz_hours'] (19:00 и 21:00).
     В каждый час — одна попытка запуска; если викторина уже идёт, пропускаем."""
@@ -1263,12 +1240,6 @@ try:
     threading.Thread(target=daily_bonuses_loop, daemon=True, name="daily-bonuses").start()
 except Exception as e:
     logger.error(f"[BONUS] Не удалось запустить автоначисление: {e}")
-
-# Ежедневный авто-розыгрыш лотереи в 20:00 (фоновый поток)
-try:
-    threading.Thread(target=lottery_auto_draw_loop, daemon=True, name="lottery-auto-draw").start()
-except Exception as e:
-    logger.error(f"[LOTTERY] Не удалось запустить автозыгрыш: {e}")
 
 # Авто-викторина по расписанию (GAMES['quiz_hours']) (фоновый поток)
 try:

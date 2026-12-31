@@ -14,7 +14,7 @@ AWAY_REPORT = {
 _MOD_PERMS = ["warn", "delete_msg"]
 _ADMIN_PERMS = _MOD_PERMS + ["ban", "unwarn"]
 _MAIN_ADMIN_PERMS = _ADMIN_PERMS + ["clean_messages", "stopwords", "journal"]
-_ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["pin_msg", "draw_lottery", "stats"]
+_ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["pin_msg", "stats"]
 _IMMORTAL_PERMS = _ULTRA_PERMS + ["title_creator",
                                   "edit_chat_title", "edit_chat_desc", "edit_chat_icon"]
 _GOD_PERMS = _IMMORTAL_PERMS + ["announce", "chat_admins", "assign_roles"]
@@ -84,19 +84,22 @@ PETS = {
     "unicorn":  {"name": "🦄 Единорог",  "price": 25000,"income_per_hour": 75, "feed_cost": 750},
 }
 
-# Сундуки
-CHESTS = {
-    "wood":   {"name": "🟫 Деревянный сундук", "price": 100,  "rewards": [50, 100, 200], "weights": [50, 40, 10]},
-    "silver": {"name": "⬜ Серебряный сундук", "price": 500,  "rewards": [250, 500, 1250], "weights": [50, 40, 10]},
-    "gold":   {"name": "🟨 Золотой сундук",    "price": 2000, "rewards": [1000, 2000, 5000], "weights": [50, 40, 10]},
+# Прокачка питомцев: уровень растёт от кормления (+XP), доход ×(1 + bonus×(уровень−1))
+PET_LEVELS = {
+    "max_level": 20,        # максимальный уровень
+    "base_xp": 100,         # XP на 1→2 уровень
+    "xp_step": 50,          # каждый следующий уровень дороже на +50 XP
+    "feed_xp": 30,          # XP за одно кормление
+    "income_bonus": 0.15,   # +15% дохода за каждый уровень выше 1-го
 }
 
-# Бусты
+# Бусты (обновлённая линейка: дольше и с новым эффектом ×2 в казино)
 BOOSTS = {
-    "work_x2":  {"name": "💼 x2 Работа",    "price": 200, "duration_hours": 1, "effect": "work_multiplier", "value": 2.0},
-    "msg_x2":   {"name": "💬 x2 Сообщения", "price": 150, "duration_hours": 1, "effect": "message_multiplier", "value": 2.0},
-    "no_limit": {"name": "∞ Без лимита",    "price": 300, "duration_hours": 1, "effect": "no_message_limit", "value": True},
-    "pet_x2":   {"name": "🐾 x2 Питомцы",   "price": 250, "duration_hours": 2, "effect": "pet_multiplier", "value": 2.0},
+    "work_x2":    {"name": "💼 x2 Работа",           "price": 250, "duration_hours": 2, "effect": "work_multiplier", "value": 2.0},
+    "msg_x2":     {"name": "💬 x2 Сообщения",        "price": 200, "duration_hours": 2, "effect": "message_multiplier", "value": 2.0},
+    "pet_x2":     {"name": "🐾 x2 Питомцы",          "price": 350, "duration_hours": 4, "effect": "pet_multiplier", "value": 2.0},
+    "no_limit":   {"name": "∞ Без лимита сообщений", "price": 300, "duration_hours": 4, "effect": "no_message_limit", "value": True},
+    "casino_x2":  {"name": "🎰 x2 Казино",           "price": 300, "duration_hours": 2, "effect": "casino_multiplier", "value": 2.0},
 }
 
 # Ежедневные квесты
@@ -106,7 +109,7 @@ QUEST_POOL = [
     {"id": "invite1", "desc": "Пригласить 1 друга",       "target": 1,  "reward": 400},
     {"id": "work1",   "desc": "Сходить на работу",        "target": 1,  "reward": 100},
     {"id": "gift1",   "desc": "Сделать подарок другу",    "target": 1,  "reward": 75},
-    {"id": "chest1",  "desc": "Открыть 1 сундук",         "target": 1,  "reward": 50},
+    {"id": "secret1", "desc": "Найти кодовое слово",      "target": 1,  "reward": 150},
     {"id": "casino1", "desc": "Сыграть в казино",         "target": 1,  "reward": 100},
     {"id": "feed1",   "desc": "Покормить питомца",        "target": 1,  "reward": 50},
     {"id": "boost1",  "desc": "Купить буст",              "target": 1,  "reward": 80},
@@ -122,15 +125,6 @@ CASINO = {
     "min_bet": 10,
     "roulette_multipliers": [0, 2, 0, 3, 0, 0, 0, 0, 0, 5],
     "dice_multiplier": 6,
-}
-
-# Лотерея
-LOTTERY = {
-    "ticket_price": 100,
-    "draw_hour": 20,
-    "winner_percent": 50,
-    "second_place_percent": 10,
-    "third_place_percent": 5,
 }
 
 # Достижения
@@ -151,12 +145,12 @@ ACHIEVEMENTS = {
     "gambler_100":   {"name": "Игрок",               "desc": "Сыграй в казино 100 раз",         "icon": "🎰", "reward": 2000},
     "pet_owner":     {"name": "Зоолов",              "desc": "Заведи первого питомца",          "icon": "🐾", "reward": 150},
     "pet_collector": {"name": "Ноев ковчег",         "desc": "Собери 5 разных питомцев",        "icon": "🐾", "reward": 5000},
-    "chest_opener":  {"name": "Кладоискатель",       "desc": "Открой 10 сундуков",              "icon": "📦", "reward": 300},
+    "pet_level_5":   {"name": "Питомец-любимец",     "desc": "Прокачай питомца до 5 уровня",    "icon": "🐾", "reward": 400},
+    "pet_level_10":  {"name": "Легендарный питомец", "desc": "Прокачай питомца до 10 уровня",   "icon": "🐾", "reward": 1500},
     "gifter":        {"name": "Щедрая душа",         "desc": "Сделай 10 подарков",              "icon": "🎁", "reward": 500},
 
     "rank_5":        {"name": "Специалист",          "desc": "Достигни ранга Специалист",       "icon": "🏅", "reward": 500},
     "rank_10":       {"name": "Модератор",           "desc": "Достигни ранга Модератор",        "icon": "🏅", "reward": 2000},
-    "lottery_winner":{"name": "Счастливчик",         "desc": "Выиграй в лотерею",               "icon": "🎟️", "reward": 1000},
     "boost_user":    {"name": "Ускоритель",          "desc": "Купи 5 бустов",                   "icon": "⚡", "reward": 300},
 }
 
@@ -166,8 +160,28 @@ ANTIFARM = {
     "message_cd": 5,
 }
 
-# Ежедневный бесплатный «Сундук дня»: одно открытие в сутки
-DAILY_CHEST = {"min": 50, "max": 500}
+# === Механики удержания ===
+
+# «Кодовое слово»: бот иногда пишет в чат слово — успевшие написать его первыми получают монеты
+SECRET_WORD = {
+    "enabled": True,
+    "words": ["мандарин", "снежинка", "ёлка", "подарок", "хлопушка", "мишура",
+              "гирлянда", "снеговик", "пряник", "салют", "сюрприз", "звезда"],
+    "reward": 300,
+    "max_winners": 3,          # сколько человек успевают получить награду
+    "ttl_minutes": 120,        # слово живёт 2 часа
+    "cooldown_minutes": 90,    # не чаще раза в 1,5 часа
+    "chance": 0.10,            # шанс выпадения при плановой проверке
+}
+
+# Случайный дроп монет за активность в чате («счастливая монетка»)
+LUCKY_DROP = {
+    "enabled": True,
+    "chance": 0.03,            # 3% на сообщение (при начислении монет за сообщение)
+    "min_coins": 20,
+    "max_coins": 150,
+    "cooldown_minutes": 5,     # не чаще раза в 5 минут в чате
+}
 
 # «Золотой час»: x2 монеты за сообщения (часы по времени сервера)
 GOLDEN_HOUR = {"start": 20, "end": 21, "multiplier": 2}

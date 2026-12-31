@@ -4,19 +4,20 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       init_daily_quests, get_user_quests, update_quest_progress,
                       replace_quest, claim_all_quests_reward,
                       get_user_pets, feed_pet, collect_pet_income,
+                      pet_xp_needed, pet_level_multiplier,
                       check_achievements,
                       get_user_boosts, add_boost, has_active_boost,
-                      buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
-                      mark_lottery_drawn,
+                      is_bot_owner, set_bot_owner,
                       reset_spam_strikes, subscribe_channel, unsubscribe_channel,
-                      claim_channel_bonus_pending, claim_rank_bonus_pending, open_daily_chest,
+                      claim_channel_bonus_pending, claim_rank_bonus_pending,
                       log_mod_action, add_warn, get_active_warns, count_active_warns, remove_active_warn,
                       clear_active_warns, add_stopword, remove_stopword, get_stopwords,
                       get_mod_journal, count_mod_actions_today,
-                      set_user_title)
-from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
-                    ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
-                    AWAY_REPORT, GOLDEN_HOUR, MODERATION)
+                      set_user_title,
+                      get_active_secret_word, start_secret_word, claim_secret_word)
+from config import (RANKS, ECONOMY, JOBS, PETS, PET_LEVELS, CASINO,
+                    ACHIEVEMENTS, BOOSTS, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
+                    AWAY_REPORT, GOLDEN_HOUR, MODERATION, SECRET_WORD, LUCKY_DROP)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -232,28 +233,17 @@ def cmd_start(chat_id, user_id, username):
                  f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
 
     buttons = [
-        [{"type": "callback", "text": "🎁 Сундук дня", "payload": "daily_chest"}],
         [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
         [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
         [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
         [{"type": "callback", "text": "🎰 Казино", "payload": "casino_menu"}],
         [{"type": "callback", "text": "🐾 Питомцы", "payload": "pets"}],
-        [{"type": "callback", "text": "📦 Сундуки", "payload": "chests"}],
         [{"type": "callback", "text": "⚡ Бусты", "payload": "boosts"}],
-        [{"type": "callback", "text": "🎟️ Лотерея", "payload": "lottery"}],
         [{"type": "callback", "text": "🏆 Магазин рангов", "payload": "rank_shop"}],
         [{"type": "callback", "text": "👤 Профиль", "payload": "profile"}],
         [{"type": "callback", "text": "📖 Помощь", "payload": "help"}]
     ]
     return {"text": text, "buttons": buttons}
-
-
-def cmd_daily_chest(chat_id, user_id):
-    """Бесплатный «Сундук дня» — одно открытие в сутки."""
-    reward = open_daily_chest(chat_id, user_id)
-    if reward <= 0:
-        return with_back("🎁 Сундук дня уже открыт! Следующий — завтра.")
-    return with_back(f"🎁 **Сундук дня!**\n\n✨ Выпало: **+{reward}** монет!\nПриходи завтра за новым.")
 
 
 def cmd_profile(chat_id, user_id):
@@ -271,7 +261,6 @@ def cmd_profile(chat_id, user_id):
 🔥 Серия входов: **{user['streak'] or 0}** дней
 💼 Работ выполнено: **{user['work_count'] or 0}**
 🎰 Игр в казино: **{user['casino_plays'] or 0}**
-📦 Сундуков открыто: **{user['chests_opened'] or 0}**
 🎁 Подарков отправлено: **{user['gifts_sent'] or 0}**
 ⚡ Бустов куплено: **{user['boosts_count'] or 0}**
 🎁 Ежедневный бонус: **{rank_data['daily_coins']}** монет"""
@@ -532,6 +521,14 @@ def cmd_casino_menu(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
+def _casino_win_mult(chat_id, user_id):
+    """Множитель выигрыша казино: буст «🎰 x2 Казино» даёт ×2."""
+    try:
+        return 2.0 if has_active_boost(chat_id, user_id, "casino_x2") else 1.0
+    except Exception:
+        return 1.0
+
+
 def cmd_roulette(chat_id, user_id, bet):
     user = get_user(chat_id, user_id)
     if bet < CASINO["min_bet"]: return with_back(f"❌ Минимальная ставка: {CASINO['min_bet']} монет")
@@ -539,7 +536,8 @@ def cmd_roulette(chat_id, user_id, bet):
 
     if not spend(chat_id, user_id, bet): return with_back("❌ Недостаточно монет")
     multiplier = random.choice(CASINO["roulette_multipliers"])
-    winnings = bet * multiplier
+    win_mult = _casino_win_mult(chat_id, user_id)
+    winnings = int(bet * multiplier * win_mult) if multiplier > 0 else 0
 
     if winnings > 0:
         add_balance(chat_id, user_id, winnings)
@@ -554,8 +552,8 @@ def cmd_roulette(chat_id, user_id, bet):
 
     if multiplier == 0:
         return with_back(f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!")
-    else:
-        return with_back(f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет")
+    boost_note = " (×2 буст казино!)" if win_mult > 1 else ""
+    return with_back(f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет{boost_note}")
 
 
 def cmd_dice(chat_id, user_id, bet, guess):
@@ -576,10 +574,12 @@ def cmd_dice(chat_id, user_id, bet, guess):
     check_achievements(chat_id, user_id)
 
     if dice == guess:
-        winnings = bet * CASINO["dice_multiplier"]
+        win_mult = _casino_win_mult(chat_id, user_id)
+        winnings = int(bet * CASINO["dice_multiplier"] * win_mult)
         add_balance(chat_id, user_id, winnings)
+        boost_note = " (×2 буст казино!)" if win_mult > 1 else ""
         return with_back(
-            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})")
+            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']}){boost_note}")
     else:
         return with_back(
             f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет")
@@ -599,10 +599,18 @@ def cmd_pets(chat_id, user_id):
             pet_data = PETS[pet["pet_type"]]
             last_fed = parse_datetime(pet["last_fed"])
             hours = int((datetime.now() - last_fed).total_seconds() / 3600) if last_fed else 0
-            income = pet_data["income_per_hour"] * min(hours, 24)
+            level = pet.get("level") or 1
+            xp = pet.get("xp") or 0
+            mult = pet_level_multiplier(level)
+            income_per_hour = int(pet_data["income_per_hour"] * mult)
+            income = int(income_per_hour * min(hours, 24))
             text += f"\n{pet_data['name']} **{pet['name'] or 'Без имени'}**\n"
-            text += f"   💰 Доход/час: **{pet_data['income_per_hour']}** | Накоплено: **{income}**\n"
-            text += f"   🍖 Покормить: **{pet_data['feed_cost']}** монет"
+            if level >= PET_LEVELS["max_level"]:
+                text += f"   🏆 Ур. **{level}** (максимум) | доход ×{mult:.2f}\n"
+            else:
+                text += f"   ⭐ Ур. **{level}** | XP **{xp}/{pet_xp_needed(level)}** | доход ×{mult:.2f}\n"
+            text += f"   💰 Доход/час: **{income_per_hour}** | Накоплено: **{income}**\n"
+            text += f"   🍖 Покормить: **{pet_data['feed_cost']}** монет (+{PET_LEVELS['feed_xp']} XP)"
     else:
         text += "У тебя пока нет питомцев.\n"
 
@@ -634,51 +642,18 @@ def cmd_pet_feed(chat_id, user_id, pet_type):
     success, msg = feed_pet(chat_id, user_id, pet_type)
     if success:
         update_quest_progress(chat_id, user_id, "feed1", 1)
-    return with_back(f"{'✅' if success else '❌'} {msg}")
+        new_achs = check_achievements(chat_id, user_id)
+        extra = ""
+        if new_achs:
+            extra = "\n\n" + "\n\n".join(_achievement_lines(new_achs))
+        return with_back(f"✅ {msg}{extra}")
+    return with_back(f"❌ {msg}")
 
 
 def cmd_pets_collect(chat_id, user_id):
     income = collect_pet_income(chat_id, user_id)
     if income == 0: return with_back("💤 Пока что дохода нет. Покорми питомцев!")
     return with_back(f"💰 Собрано: **+{income}** монет от питомцев!")
-
-
-def cmd_chests(chat_id, user_id):
-    user = get_user(chat_id, user_id)
-    text = f"""📦 **Сундуки**
-💰 Баланс: **{user['balance']}** монет
-
-Выбери сундук:"""
-    buttons = []
-    for chest_id, chest in CHESTS.items():
-        rewards_str = "/".join([str(r) for r in chest["rewards"]])
-        buttons.append([{"type": "callback", "text": f"{chest['name']} — {chest['price']}💰 ({rewards_str})",
-                         "payload": f"chest_open_{chest_id}"}])
-    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_chest_open(chat_id, user_id, chest_id):
-    if chest_id not in CHESTS: return with_back("❌ Сундук не найден")
-    chest = CHESTS[chest_id]
-    user = get_user(chat_id, user_id)
-
-    if user["balance"] < chest["price"]: return with_back(f"❌ Нужно {chest['price']} монет")
-    if not spend(chat_id, user_id, chest["price"]): return with_back("❌ Ошибка списания")
-
-    reward = random.choices(chest["rewards"], weights=chest["weights"])[0]
-    add_balance(chat_id, user_id, reward)
-
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("UPDATE users SET chests_opened = chests_opened + 1 WHERE chat_id=%s AND user_id=%s",
-                        (str(chat_id), str(user_id)))
-
-    update_quest_progress(chat_id, user_id, "chest1", 1)
-    check_achievements(chat_id, user_id)
-
-    emoji = "🎉" if reward >= chest["rewards"][-1] else "✨" if reward >= chest["rewards"][1] else "💫"
-    return with_back(f"{chest['name']}\n\n{emoji} Выпало: **{reward}** монет!")
 
 
 def cmd_boosts(chat_id, user_id):
@@ -698,7 +673,10 @@ def cmd_boosts(chat_id, user_id):
             text += f"• {boost['name']} — ещё **{hours_left}ч**\n"
         text += "\n"
 
-    text += "**Магазин бустов:**"
+    text += "**Магазин бустов:**\n"
+    for boost_id, boost in BOOSTS.items():
+        text += f"• {boost['name']} — **{boost['price']}**💰 на **{boost['duration_hours']}ч**\n"
+    text += "\nБусты действуют одновременно и не заменяют друг друга."
 
     buttons = []
     for boost_id, boost in BOOSTS.items():
@@ -726,42 +704,6 @@ def cmd_boost_buy(chat_id, user_id, boost_id):
     check_achievements(chat_id, user_id)
 
     return with_back(f"✅ Куплен буст **{boost['name']}** на **{boost['duration_hours']}ч**!")
-
-
-def cmd_lottery(chat_id, user_id):
-    lottery_info = get_lottery_info(chat_id)
-    user = get_user(chat_id, user_id)
-
-    text = f"""🎟️ **Ежедневная лотерея**
-
-💰 Баланс: **{user['balance']}** монет
-🎫 Цена билета: **{LOTTERY['ticket_price']}** монет
-
-📊 **Статистика:**
-• Продано билетов: **{lottery_info['tickets_sold']}**
-• Участников: **{lottery_info['unique_players']}**
-• Банк: **{lottery_info['bank']}** монет
-
-⏰ Следующий розыгрыш: **{lottery_info['next_draw']}**
-
-🏆 **Призы:**
-• 1-е место: **{LOTTERY['winner_percent']}%** банка
-• 2-е место: **{LOTTERY['second_place_percent']}%** банка
-• 3-е место: **{LOTTERY['third_place_percent']}%** банка"""
-
-    buttons = [
-        [{"type": "callback", "text": f"🎫 Купить билет ({LOTTERY['ticket_price']}💰)", "payload": "lottery_buy"}],
-        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
-    ]
-
-    return {"text": text, "buttons": buttons}
-
-
-def cmd_lottery_buy(chat_id, user_id):
-    success, msg = buy_lottery_ticket(chat_id, user_id)
-    if success:
-        return with_back(f"✅ {msg} Удачи в розыгрыше!")
-    return with_back(f"❌ {msg}")
 
 
 def cmd_gift(chat_id, user_id, target_id, amount):
@@ -889,22 +831,22 @@ def cmd_help(chat_id, user_id):
 💰 **Заработок монет:**
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
 • 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): x{GOLDEN_HOUR['multiplier']} монеты за сообщения
-• 🎁 Сундук дня: бесплатно раз в день
+• 🔑 Кодовое слово: бот иногда пишет в чат слово — успей написать его первым и получи **+{SECRET_WORD['reward']}** монет!
+• 💸 Счастливая монетка: иногда падает бонусом за сообщение
 • {invite_line}
 • 💼 Работа: от 30 до 250 монет
 • 📜 Квесты: 50-400 монет (×множитель ранга)
 • 🎰 Казино: рискни и выиграй!
-• 📦 Сундуки: случайные награды
-• 🐾 Питомцы: пассивный доход
+• 🐾 Питомцы: пассивный доход, корми их — они растут в уровне и приносят больше монет!
 • 🏅 Бонус ранга: начисляется каждый день автоматически
 • 🔥 Серия входов: бонусы до 10000 монет
-• ⚡ Бусты: временные улучшения
-• 🎟️ Лотерея: ежедневный розыгрыш в {LOTTERY['draw_hour']}:00
+• ⚡ Бусты: временные улучшения (работа ×2, сообщения ×2, питомцы ×2, без лимита, казино ×2)
 • 🏆 Магазин рангов: купи ранг за монеты!
 
 🎮 **Команды:**
 • `/старт` — Главное меню
 • `/профиль` — Твой профиль
+• `/работа` — Заработать монеты
 • `/квесты` — Ежедневные задания
 • `/топ` — Рейтинг игроков
 • `/топ недели` — Рейтинг активности за неделю
@@ -963,10 +905,6 @@ def cmd_help(chat_id, user_id):
     if has_perm(chat_id, user_id, "title_creator"):
         text += """
 • `/титул <текст>` — поставить свой титул (`/титул сбросить` — убрать)"""
-
-    if has_perm(chat_id, user_id, "draw_lottery"):
-        text += """
-• `/розыгрыш` — запустить лотерею вручную"""
 
     if has_perm(chat_id, user_id, "stats"):
         text += """
@@ -1545,30 +1483,6 @@ def cmd_transfer_owner(chat_id, current_owner_id, new_owner_id):
 Теперь он имеет полный контроль над ботом (выдача монет, назначение ролей, статистика)."""
 
 
-def lottery_results_text(chat_id, winners):
-    """Текст результатов лотереи (для ручного /розыгрыш и авто-розыгрыша в 20:00)."""
-    if not winners:
-        return "🎟️ Сегодня никто не купил билетов на лотерею."
-    text = "🎉 **Результаты лотереи!**\n\n"
-    for i, (winner_id, prize) in enumerate(winners, 1):
-        winner = get_user(chat_id, winner_id)
-        name = get_user_name(winner) if winner else f"ID:{winner_id}"
-        place = ["1-е", "2-е", "3-е"][i - 1]
-        text += f"{place} место: **{name}** — **+{prize}** монет! 🏆\n"
-    return text
-
-
-def cmd_draw_lottery(chat_id, user_id):
-    if not (is_bot_owner(user_id, chat_id) or has_perm(chat_id, user_id, "draw_lottery")):
-        return "❌ Нет прав!"
-
-    winners = draw_lottery(chat_id)
-    if not winners:
-        return "🎟️ Сегодня никто не купил билетов на лотерею."
-    mark_lottery_drawn(chat_id)
-    return lottery_results_text(chat_id, winners)
-
-
 # ===== 🎲 Развлечения =====
 
 def cmd_slots(chat_id, user_id, bet):
@@ -1594,9 +1508,11 @@ def cmd_slots(chat_id, user_id, bet):
     line = " | ".join(reels)
     if reels[0] == reels[1] == reels[2]:
         mult = payouts.get(reels[0], 3)
-        win = bet * mult
+        win_mult = _casino_win_mult(chat_id, user_id)
+        win = int(bet * mult * win_mult)
         add_balance(chat_id, user_id, win)
-        return with_back(f"🎰 **Слоты**\n\n{line}\n\n🎉 Три в ряд! Выигрыш: **+{win}** монет (x{mult})")
+        boost_note = " + ×2 буст казино!" if win_mult > 1 else ""
+        return with_back(f"🎰 **Слоты**\n\n{line}\n\n🎉 Три в ряд! Выигрыш: **+{win}** монет (x{mult}){boost_note}")
     if reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2]:
         add_balance(chat_id, user_id, bet)
         return with_back(f"🎰 **Слоты**\n\n{line}\n\n😐 Два одинаковых — ставка возвращена.")
@@ -1805,6 +1721,34 @@ def _achievement_lines(new_achs):
     return lines
 
 
+# ===== 🔑 Механики удержания: кодовое слово и счастливая монетка =====
+
+_secret_word_cache = {}     # chat_id -> (row | None, timestamp)
+_secret_word_last_try = {}  # chat_id -> datetime последней попытки выкинуть слово
+_lucky_last = {}            # chat_id -> datetime последнего дропа монет
+_SECRET_WORD_CACHE_TTL = 15
+
+
+def _active_secret_word(chat_id):
+    """Активное кодовое слово чата с коротким кэшем в памяти (меньше запросов к БД)."""
+    key = str(chat_id)
+    cached = _secret_word_cache.get(key)
+    now_ts = time.time()
+    if cached and now_ts - cached[1] < _SECRET_WORD_CACHE_TTL:
+        return cached[0]
+    row = get_active_secret_word(chat_id)
+    _secret_word_cache[key] = (row, now_ts)
+    return row
+
+
+def _invalidate_secret_word_cache(chat_id):
+    _secret_word_cache.pop(str(chat_id), None)
+
+
+def _clean_word(text):
+    return (text or "").strip().lower().strip(".,!?;:—-–\"'«»()[]{}*_`~ ")
+
+
 def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_func=None, api_delete_func=None):
     # Экономия трафика: один запрос вместо ensure_user + update_username + get_user
     user = touch_user(chat_id, user_id, username)
@@ -1834,8 +1778,58 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
         update_quest_progress(chat_id, user_id, "msg10", 1)
         update_quest_progress(chat_id, user_id, "msg50", 1)
 
-    # 🔢 Мини-игра «Угадай число»: обычное число в чате, пока игра идёт
     stripped = (text or "").strip()
+
+    # 🔑 Кодовое слово: если пользователь написал активное слово — награда
+    if SECRET_WORD.get("enabled") and stripped and api_send_func:
+        sw = _active_secret_word(chat_id)
+        if sw and _clean_word(stripped) == _clean_word(sw["word"]):
+            res = claim_secret_word(chat_id, user_id)
+            _invalidate_secret_word_cache(chat_id)
+            if res:
+                remaining = max(0, res["max_winners"] - res["winners"])
+                tail = (f" Осталось призовых мест: **{remaining}**." if remaining
+                        else " Это было последнее призовое место!")
+                api_send_func(chat_id,
+                              f"🔑 **{get_user_name(user)}** нашёл кодовое слово «{res['word']}» "
+                              f"и получает **+{res['reward']}** монет!{tail}")
+                update_quest_progress(chat_id, user_id, "secret1", 1)
+                new_sw_achs = check_achievements(chat_id, user_id)
+                if new_sw_achs:
+                    api_send_func(chat_id, "\n\n".join(_achievement_lines(new_sw_achs)))
+        # шанс выкинуть новое слово (если активного нет и прошёл кулдаун)
+        key = str(chat_id)
+        now_dt = datetime.now()
+        cooldown_min = SECRET_WORD.get("cooldown_minutes", 90)
+        last_try = _secret_word_last_try.get(key)
+        if last_try is None or (now_dt - last_try).total_seconds() >= cooldown_min * 60:
+            _secret_word_last_try[key] = now_dt
+            cur_sw = _active_secret_word(chat_id)
+            if not cur_sw and random.random() < SECRET_WORD.get("chance", 0.1):
+                word = random.choice(SECRET_WORD["words"])
+                start_secret_word(chat_id, word, SECRET_WORD["reward"],
+                                  SECRET_WORD["max_winners"], SECRET_WORD["ttl_minutes"])
+                _invalidate_secret_word_cache(chat_id)
+                api_send_func(chat_id,
+                              f"🔑 **Кодовое слово!** Напиши в чат «**{word}**» и получи "
+                              f"**+{SECRET_WORD['reward']}** монет! Успеют первые "
+                              f"{SECRET_WORD['max_winners']}. ⏳ {SECRET_WORD['ttl_minutes']} мин.")
+
+    # 💸 Счастливая монетка: случайный бонус за сообщение, за которое начислены монеты
+    if LUCKY_DROP.get("enabled") and coins_earned > 0 and api_send_func:
+        key = str(chat_id)
+        now_dt = datetime.now()
+        last_drop = _lucky_last.get(key)
+        cooldown_min = LUCKY_DROP.get("cooldown_minutes", 5)
+        if ((last_drop is None or (now_dt - last_drop).total_seconds() >= cooldown_min * 60)
+                and random.random() < LUCKY_DROP.get("chance", 0.03)):
+            _lucky_last[key] = now_dt
+            bonus = random.randint(LUCKY_DROP["min_coins"], LUCKY_DROP["max_coins"])
+            add_balance(chat_id, user_id, bonus)
+            api_send_func(chat_id,
+                          f"💸 **{get_user_name(user)}** нашёл счастливую монетку: **+{bonus}** монет!")
+
+    # 🔢 Мини-игра «Угадай число»: обычное число в чате, пока игра идёт
     if api_send_func and stripped.isdigit() and len(stripped) <= 3:
         guess = int(stripped)
         if 1 <= guess <= 100:
@@ -1929,12 +1923,8 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "casino_menu": return cmd_casino_menu(chat_id, user_id)
     if callback_data == "pets": return cmd_pets(chat_id, user_id)
     if callback_data == "pets_collect": return cmd_pets_collect(chat_id, user_id)
-    if callback_data == "chests": return cmd_chests(chat_id, user_id)
     if callback_data == "boosts": return cmd_boosts(chat_id, user_id)
-    if callback_data == "lottery": return cmd_lottery(chat_id, user_id)
-    if callback_data == "lottery_buy": return cmd_lottery_buy(chat_id, user_id)
     if callback_data == "work_locked": return with_back("❌ Эта профессия заблокирована. Повысь ранг!")
-    if callback_data == "daily_chest": return cmd_daily_chest(chat_id, user_id)
     if callback_data == "top_week": return cmd_top_week(chat_id, user_id)
     if callback_data == "my_rank": return cmd_my_rank(chat_id, user_id)
     if callback_data == "channel_bonus": return cmd_channel_bonus(chat_id, user_id)
@@ -1987,10 +1977,6 @@ def handle_callback(chat_id, user_id, callback_data):
         return cmd_pet_buy(chat_id, user_id, callback_data.replace("pet_buy_", ""))
     if callback_data.startswith("pet_feed_"):
         return cmd_pet_feed(chat_id, user_id, callback_data.replace("pet_feed_", ""))
-
-    # Сундуки
-    if callback_data.startswith("chest_open_"):
-        return cmd_chest_open(chat_id, user_id, callback_data.replace("chest_open_", ""))
 
     # Бусты
     if callback_data.startswith("boost_buy_"):

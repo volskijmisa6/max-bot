@@ -40,7 +40,6 @@ def init_db():
                     work_count INTEGER DEFAULT 0,
                     last_work_at TIMESTAMP,
                     casino_plays INTEGER DEFAULT 0,
-                    chests_opened INTEGER DEFAULT 0,
                     gifts_sent INTEGER DEFAULT 0,
                     boosts_count INTEGER DEFAULT 0,
                     achievements TEXT DEFAULT '',
@@ -49,7 +48,6 @@ def init_db():
                     quests_reset_date TEXT DEFAULT '',
                     quests_claimed INTEGER DEFAULT 0,
                     boosts TEXT DEFAULT '{}',
-                    lottery_wins INTEGER DEFAULT 0,
                     joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
@@ -87,22 +85,31 @@ def init_db():
                     pet_type TEXT NOT NULL,
                     name TEXT,
                     last_fed TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    level INTEGER DEFAULT 1,
+                    xp INTEGER DEFAULT 0,
                     UNIQUE(chat_id, user_id, pet_type)
                 );
 
-                CREATE TABLE IF NOT EXISTS lottery_tickets (
+                CREATE TABLE IF NOT EXISTS secret_words (
                     id SERIAL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
-                    user_id TEXT NOT NULL,
-                    date TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    word TEXT NOT NULL,
+                    reward INTEGER NOT NULL,
+                    max_winners INTEGER DEFAULT 3,
+                    winners INTEGER DEFAULT 0,
+                    active BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TIMESTAMP NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_secret_words_chat ON secret_words(chat_id, active);
 
-                CREATE TABLE IF NOT EXISTS lottery_draws (
+                CREATE TABLE IF NOT EXISTS secret_word_claims (
+                    id SERIAL PRIMARY KEY,
                     chat_id TEXT NOT NULL,
-                    date TEXT NOT NULL,
-                    drawn_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    PRIMARY KEY (chat_id, date)
+                    word_id INTEGER NOT NULL,
+                    user_id TEXT NOT NULL,
+                    claimed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE (word_id, user_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS spam_strikes (
@@ -154,13 +161,14 @@ def init_db():
             # Ежедневный бонус ранга (daily_coins): когда начислен за сегодня и сколько накоплено для отчёта
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_bonus_date DATE")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS rank_bonus_pending INTEGER DEFAULT 0")
-            # Ежедневный бесплатный «Сундук дня»
-            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS daily_chest_date DATE")
             # Недельный лидерборд: сообщения за текущую неделю и дата начала недели (понедельник)
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_messages INTEGER DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_start DATE")
             # Титул (линейка привилегий): title_creator / title_legend / title_god
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT")
+            # Прокачка питомцев: уровень и опыт
+            cur.execute("ALTER TABLE pets ADD COLUMN IF NOT EXISTS level INTEGER DEFAULT 1")
+            cur.execute("ALTER TABLE pets ADD COLUMN IF NOT EXISTS xp INTEGER DEFAULT 0")
             cur.execute("""UPDATE users SET last_seen_at = COALESCE(last_message_at, joined_at, NOW())
                 WHERE last_seen_at IS NULL""")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
@@ -325,25 +333,6 @@ def claim_rank_bonus_pending(chat_id, user_id):
                 cur.execute("UPDATE users SET rank_bonus_pending = 0 WHERE chat_id=%s AND user_id=%s",
                             (str(chat_id), str(user_id)))
             return pending
-
-
-def open_daily_chest(chat_id, user_id):
-    """Бесплатный «Сундук дня» (одно открытие в сутки).
-    Возвращает награду в монетах или 0, если сундук сегодня уже открыт."""
-    from config import DAILY_CHEST
-    today = datetime.now().date().isoformat()
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET daily_chest_date = %s
-                WHERE chat_id=%s AND user_id=%s
-                  AND (daily_chest_date IS NULL OR daily_chest_date::text <> %s)
-                RETURNING user_id""",
-                        (today, str(chat_id), str(user_id), today))
-            if not cur.fetchone():
-                return 0
-    reward = random.randint(DAILY_CHEST["min"] // 10, DAILY_CHEST["max"] // 10) * 10
-    add_balance(chat_id, user_id, reward)
-    return reward
 
 
 def set_rank(chat_id, user_id, rank_name):
@@ -905,6 +894,18 @@ def get_user_pets(chat_id, user_id):
             return cur.fetchall()
 
 
+def pet_xp_needed(level):
+    """Сколько XP нужно для перехода с уровня level на следующий."""
+    from config import PET_LEVELS
+    return PET_LEVELS["base_xp"] + max(0, int(level or 1) - 1) * PET_LEVELS["xp_step"]
+
+
+def pet_level_multiplier(level):
+    """Множитель дохода питомца от его уровня (уровень 1 — ×1.0)."""
+    from config import PET_LEVELS
+    return 1.0 + PET_LEVELS.get("income_bonus", 0.15) * (max(1, int(level or 1)) - 1)
+
+
 def buy_pet(chat_id, user_id, pet_type, pet_name):
     from config import PETS
     if pet_type not in PETS: return False, "Питомец не найден"
@@ -926,12 +927,16 @@ def buy_pet(chat_id, user_id, pet_type, pet_name):
 
 
 def feed_pet(chat_id, user_id, pet_type):
-    from config import PETS
+    """Кормление питомца: +XP за кормление, при наборе XP — рост уровня."""
+    from config import PETS, PET_LEVELS
     if pet_type not in PETS: return False, "Питомец не найден"
 
     pet = PETS[pet_type]
     if not spend(chat_id, user_id, pet["feed_cost"]):
         return False, "Недостаточно монет"
+
+    gained_xp = PET_LEVELS.get("feed_xp", 30)
+    max_level = PET_LEVELS.get("max_level", 20)
 
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -941,7 +946,40 @@ def feed_pet(chat_id, user_id, pet_type):
             if cur.rowcount == 0:
                 add_balance(chat_id, user_id, pet["feed_cost"])
                 return False, "У тебя нет такого питомца"
-    return True, "Питомец накормлен!"
+
+            cur.execute("""SELECT level, xp FROM pets
+                WHERE chat_id=%s AND user_id=%s AND pet_type=%s FOR UPDATE""",
+                        (str(chat_id), str(user_id), pet_type))
+            row = cur.fetchone()
+            old_level = max(1, int((row or {}).get("level") or 1))
+            level = old_level
+            xp = int((row or {}).get("xp") or 0)
+            leveled = False
+
+            if level < max_level:
+                xp += gained_xp
+                while level < max_level:
+                    need = pet_xp_needed(level)
+                    if xp < need:
+                        break
+                    xp -= need
+                    level += 1
+                    leveled = True
+                if level >= max_level:
+                    xp = 0
+
+            cur.execute("""UPDATE pets SET level=%s, xp=%s
+                WHERE chat_id=%s AND user_id=%s AND pet_type=%s""",
+                        (level, xp, str(chat_id), str(user_id), pet_type))
+
+    if level >= max_level and not leveled and old_level >= max_level:
+        return True, f"Питомец накормлен! У него уже максимальный уровень ({max_level})."
+    if leveled:
+        mult = pet_level_multiplier(level)
+        return True, (f"Питомец накормлен! +{gained_xp} XP. "
+                      f"🎉 Уровень повышен: **{old_level} → {level}**! Доход ×{mult:.2f}")
+    return True, (f"Питомец накормлен! +{gained_xp} XP "
+                  f"(до следующего уровня: {pet_xp_needed(level) - xp} XP).")
 
 
 def collect_pet_income(chat_id, user_id):
@@ -972,7 +1010,8 @@ def collect_pet_income(chat_id, user_id):
                 if hours < 0: continue
                 if hours > 24: hours = 24
 
-                income = int(pet_data["income_per_hour"] * hours * pet_multiplier)
+                lvl_mult = pet_level_multiplier(pet.get("level") or 1)
+                income = int(pet_data["income_per_hour"] * lvl_mult * hours * pet_multiplier)
                 if income > 0:
                     total_income += income
                     cur.execute("""UPDATE pets SET last_fed = CURRENT_TIMESTAMP 
@@ -1021,90 +1060,56 @@ def has_active_boost(chat_id, user_id, boost_id):
     return boost_id in boosts
 
 
-# === ЛОТЕРЕЯ ===
-def buy_lottery_ticket(chat_id, user_id):
-    from config import LOTTERY
-    if not spend(chat_id, user_id, LOTTERY["ticket_price"]):
-        return False, "Недостаточно монет"
-
-    today = datetime.now().date().isoformat()
+# === КОДОВОЕ СЛОВО (механика удержания) ===
+def get_active_secret_word(chat_id):
+    """Активное (не истёкшее) кодовое слово чата или None."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""INSERT INTO lottery_tickets (chat_id, user_id, date)
-                VALUES (%s, %s, %s)""", (str(chat_id), str(user_id), today))
+            cur.execute("""SELECT * FROM secret_words
+                WHERE chat_id=%s AND active=TRUE AND expires_at > NOW()
+                ORDER BY id DESC LIMIT 1""", (str(chat_id),))
+            return cur.fetchone()
 
-    return True, "Билет куплен!"
 
-
-def get_lottery_info(chat_id):
-    from config import LOTTERY
-    today = datetime.now().date().isoformat()
-
+def start_secret_word(chat_id, word, reward, max_winners, ttl_minutes):
+    """Запускает новое кодовое слово в чате (старые активные гасятся)."""
+    expires_at = datetime.now() + timedelta(minutes=ttl_minutes)
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""SELECT COUNT(*) AS count FROM lottery_tickets 
-                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
-            tickets_sold = cur.fetchone()['count']
-
-            cur.execute("""SELECT COUNT(DISTINCT user_id) AS count 
-                FROM lottery_tickets WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
-            unique_players = cur.fetchone()['count']
-
-    bank = tickets_sold * LOTTERY["ticket_price"]
-
-    return {
-        "tickets_sold": tickets_sold,
-        "unique_players": unique_players,
-        "bank": bank,
-        "next_draw": f"сегодня в {LOTTERY['draw_hour']}:00"
-    }
+            cur.execute("UPDATE secret_words SET active=FALSE WHERE chat_id=%s AND active=TRUE",
+                        (str(chat_id),))
+            cur.execute("""INSERT INTO secret_words (chat_id, word, reward, max_winners, expires_at)
+                VALUES (%s, %s, %s, %s, %s) RETURNING *""",
+                        (str(chat_id), word, reward, max_winners, expires_at))
+            return cur.fetchone()
 
 
-def draw_lottery(chat_id):
-    from config import LOTTERY
-    today = datetime.now().date().isoformat()
-
+def claim_secret_word(chat_id, user_id):
+    """Пытается засчитать кодовое слово пользователю.
+    Возвращает dict(word, reward, winners, max_winners) или None
+    (нет активного слова / уже получал / слово истекло / призовые места кончились)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""SELECT DISTINCT user_id FROM lottery_tickets 
-                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
-            players = cur.fetchall()
-
-            if not players:
+            cur.execute("""SELECT * FROM secret_words
+                WHERE chat_id=%s AND active=TRUE AND expires_at > NOW()
+                ORDER BY id DESC LIMIT 1 FOR UPDATE""", (str(chat_id),))
+            row = cur.fetchone()
+            if not row:
                 return None
-
-            cur.execute("""SELECT COUNT(*) AS count FROM lottery_tickets 
-                WHERE chat_id=%s AND date=%s""", (str(chat_id), today))
-            tickets_sold = cur.fetchone()['count']
-
-            bank = tickets_sold * LOTTERY["ticket_price"]
-
-            winners = []
-            remaining_players = list(players)
-
-            if remaining_players:
-                winner = random.choice(remaining_players)
-                prize = int(bank * LOTTERY["winner_percent"] / 100)
-                winners.append((winner['user_id'], prize))
-                remaining_players = [p for p in remaining_players if p['user_id'] != winner['user_id']]
-
-            if remaining_players:
-                winner = random.choice(remaining_players)
-                prize = int(bank * LOTTERY["second_place_percent"] / 100)
-                winners.append((winner['user_id'], prize))
-                remaining_players = [p for p in remaining_players if p['user_id'] != winner['user_id']]
-
-            if remaining_players:
-                winner = random.choice(remaining_players)
-                prize = int(bank * LOTTERY["third_place_percent"] / 100)
-                winners.append((winner['user_id'], prize))
-
-            for user_id, prize in winners:
-                add_balance(chat_id, user_id, prize)
-                cur.execute("UPDATE users SET lottery_wins = lottery_wins + 1 WHERE chat_id=%s AND user_id=%s",
-                            (str(chat_id), str(user_id)))
-
-            return winners
+            cur.execute("""INSERT INTO secret_word_claims (chat_id, word_id, user_id)
+                VALUES (%s, %s, %s) ON CONFLICT (word_id, user_id) DO NOTHING RETURNING id""",
+                        (str(chat_id), row["id"], str(user_id)))
+            if not cur.fetchone():
+                return None
+            winners = (row["winners"] or 0) + 1
+            cur.execute("UPDATE secret_words SET winners=%s WHERE id=%s", (winners, row["id"]))
+            max_winners = row["max_winners"] or 1
+            if winners >= max_winners:
+                cur.execute("UPDATE secret_words SET active=FALSE WHERE id=%s", (row["id"],))
+            result = {"word": row["word"], "reward": row["reward"],
+                      "winners": winners, "max_winners": max_winners}
+    add_balance(chat_id, user_id, result["reward"])
+    return result
 
 
 def set_user_title(chat_id, user_id, title):
@@ -1113,27 +1118,6 @@ def set_user_title(chat_id, user_id, title):
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET title=%s WHERE chat_id=%s AND user_id=%s",
                         (title or "", str(chat_id), str(user_id)))
-
-
-def get_lottery_chats_to_draw():
-    """Чаты, где за сегодня есть купленные билеты, а розыгрыш ещё не проводился."""
-    today = datetime.now().date().isoformat()
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""SELECT DISTINCT t.chat_id FROM lottery_tickets t
-                WHERE t.date = %s AND NOT EXISTS (
-                    SELECT 1 FROM lottery_draws d WHERE d.chat_id = t.chat_id AND d.date = %s)""",
-                        (today, today))
-            return [row["chat_id"] for row in cur.fetchall()]
-
-
-def mark_lottery_drawn(chat_id):
-    """Отмечает, что розыгрыш лотереи за сегодня в этом чате уже проведён."""
-    today = datetime.now().date().isoformat()
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""INSERT INTO lottery_draws (chat_id, date) VALUES (%s, %s)
-                ON CONFLICT (chat_id, date) DO NOTHING""", (str(chat_id), today))
 
 
 # === ДОСТИЖЕНИЯ ===
@@ -1145,15 +1129,19 @@ def check_achievements(chat_id, user_id, user=None):
 
     unlocked = set((user["achievements"] or "").split(",")) - {""}
     newly = []
-    pets_count = None
+    pets_list = None
 
     for key, ach in ACHIEVEMENTS.items():
         if key in unlocked: continue
-        if key in ("pet_owner", "pet_collector"):
-            # один запрос на питомцев вместо двух на каждую проверку
-            if pets_count is None:
-                pets_count = len(get_user_pets(chat_id, user_id))
-            ok = pets_count >= (1 if key == "pet_owner" else 5)
+        if key.startswith("pet_"):
+            # один запрос на питомцев на все питомцевые достижения
+            if pets_list is None:
+                pets_list = get_user_pets(chat_id, user_id)
+            if key == "pet_owner": ok = len(pets_list) >= 1
+            elif key == "pet_collector": ok = len(pets_list) >= 5
+            elif key == "pet_level_5": ok = any((p.get("level") or 1) >= 5 for p in pets_list)
+            elif key == "pet_level_10": ok = any((p.get("level") or 1) >= 10 for p in pets_list)
+            else: ok = False
         else:
             ok = check_achievement_condition(chat_id, user_id, key, user)
         if ok:
@@ -1178,12 +1166,8 @@ def check_achievement_condition(chat_id, user_id, key, user):
     if key == "worker_100": return (user["work_count"] or 0) >= 100
     if key == "gambler_10": return (user["casino_plays"] or 0) >= 10
     if key == "gambler_100": return (user["casino_plays"] or 0) >= 100
-    if key == "pet_owner": return len(get_user_pets(chat_id, user_id)) >= 1
-    if key == "pet_collector": return len(get_user_pets(chat_id, user_id)) >= 5
-    if key == "chest_opener": return (user["chests_opened"] or 0) >= 10
     if key == "gifter": return (user["gifts_sent"] or 0) >= 10
     if key == "boost_user": return (user["boosts_count"] or 0) >= 5
-    if key == "lottery_winner": return (user["lottery_wins"] or 0) >= 1
     if key == "rank_5":
         return _rank_index(user.get("rank")) >= 4
     if key == "rank_10":
