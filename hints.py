@@ -78,28 +78,31 @@ def hourly_promo_buttons():
     ]
 
 
-def start_hourly_promo(chat_id, api_send, interval_hours=None, interval_minutes=None):
-    """Фоновый поток: реклама канала и приглашений раз в N минут, не ночью.
-    Тот же текст по-прежнему можно вызвать вручную командой /инфо."""
-    if interval_minutes is not None:
-        interval_sec = interval_minutes * 60
-    elif interval_hours is not None:
-        interval_sec = interval_hours * 3600
-    elif PROMO.get("interval_minutes"):
-        interval_sec = PROMO["interval_minutes"] * 60
-    else:
-        interval_sec = PROMO.get("interval_hours", 12) * 3600
+# 📢 /инфо: ленивая рассылка. Без фонового таймера — при простое бот может уснуть
+# (хостинг усыпляет его без входящих событий). При первом входящем событии после
+# сна/интервала бот один раз отправляет /инфо в основной чат. Ночной паузы нет.
+_PROMO_STARTED_AT = time.time()
+_promo_lock = threading.Lock()
+_promo_last_sent = {}
 
-    def run():
-        while True:
-            time.sleep(interval_sec)
-            try:
-                hour = datetime.now().hour
-                if hour >= PROMO.get("night_start", 0) or hour < PROMO.get("night_end", 7):
-                    continue
-                api_send(chat_id, HOURLY_PROMO, buttons=hourly_promo_buttons())
-            except Exception as e:
-                logger.error(f"[PROMO] Ошибка: {e}")
 
-    threading.Thread(target=run, daemon=True, name="promo-loop").start()
-    logger.info(f"[PROMO] Рассылка о канале: каждые {interval_sec // 60} мин, с паузой ночью")
+def maybe_send_promo(target_chat_id, api_send, interval_minutes=None, now=None):
+    """Отправляет /инфо в target_chat_id, если прошло >= interval минут с прошлой отправки.
+    Вызывается при обработке входящих обновлений (без фонового потока).
+    Возвращает True, если сообщение отправлено."""
+    if interval_minutes is None:
+        interval_minutes = PROMO.get("interval_minutes", 15)
+    interval_sec = interval_minutes * 60
+    now = time.time() if now is None else now
+    key = str(target_chat_id)
+    with _promo_lock:
+        last = _promo_last_sent.setdefault(key, _PROMO_STARTED_AT)
+        if now - last < interval_sec:
+            return False
+        _promo_last_sent[key] = now
+    try:
+        api_send(target_chat_id, HOURLY_PROMO, buttons=hourly_promo_buttons())
+        return True
+    except Exception as e:
+        logger.error(f"[PROMO] Ошибка: {e}")
+        return False

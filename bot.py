@@ -37,7 +37,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
 from config import RANKS, PETS, ANTISPAM, GAMES
 from antispam import antispam
 import games
-from hints import start_hint_loop, start_hourly_promo, HOURLY_PROMO, hourly_promo_buttons
+from hints import start_hint_loop, maybe_send_promo, HOURLY_PROMO, hourly_promo_buttons
 import threading
 
 logging.basicConfig(level=logging.INFO, format='[%(asctime)s] %(levelname)s: %(message)s', stream=sys.stderr)
@@ -501,6 +501,12 @@ _CHAT_ADMIN_403_ADMIN = ("⚠️ Не удалось выполнить: бот 
 def _process_update(data):
     """Обработка события в фоне — вебхук к этому моменту уже ответил MAX 200 OK."""
     try:
+        # 📢 /инфо: ленивая рассылка при активности бота (без фонового таймера и ночной паузы).
+        # Пока бот спит (нет входящих событий), ничего не отправляется.
+        try:
+            maybe_send_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
+        except Exception as e:
+            logger.error(f"[PROMO] Ошибка рассылки: {e}")
         update_type = data.get("update_type")
         reply = None
 
@@ -1252,11 +1258,8 @@ try:
 except Exception as e:
     logger.error(f"[HINTS] Не удалось запустить напоминания: {e}")
 
-# Авто-рассылка о канале и приглашениях: 2 раза в день, не ночью (фоновый поток; /инфо — вручную)
-try:
-    start_hourly_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
-except Exception as e:
-    logger.error(f"[PROMO] Не удалось запустить рассылку: {e}")
+# Авто-рассылка /инфо: без фонового потока — отправляется из _process_update при входящих
+# событиях, если прошло PROMO["interval_minutes"] минут (бот при простое может уснуть).
 
 # Ежедневное автоначисление: бонус канала + бонус ранга (фоновый поток)
 try:
