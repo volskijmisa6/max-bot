@@ -677,15 +677,6 @@ def count_mod_actions_today(chat_id, actor_id):
             return cur.fetchone()["c"]
 
 
-def sum_mod_amount_today(chat_id, actor_id, action):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("""SELECT COALESCE(SUM(amount), 0) AS total FROM mod_journal
-                WHERE chat_id=%s AND actor_id=%s AND action=%s AND created_at >= CURRENT_DATE""",
-                        (str(chat_id), str(actor_id), action))
-            return cur.fetchone()["total"] or 0
-
-
 def get_bot_owner(chat_id):
     with get_conn() as conn:
         with conn.cursor() as cur:
@@ -1222,8 +1213,3 @@ def unlock_achievement(chat_id, user_id, key, ach):
                         (",".join(achs), ach["reward"], str(chat_id), str(user_id)))
 
 
-def get_all_users(chat_id):
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM users WHERE chat_id=%s", (str(chat_id),))
-            return cur.fetchall()

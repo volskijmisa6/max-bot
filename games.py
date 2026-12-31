@@ -155,17 +155,6 @@ def start_guess(chat_id, user_id):
         return True, number
 
 
-def guess_active(chat_id):
-    with _lock:
-        cur = _guesses.get(str(chat_id))
-        if not cur:
-            return False
-        if time.time() - cur["created"] > GAMES.get("guess_ttl_min", 10) * 60:
-            _guesses.pop(str(chat_id), None)
-            return False
-        return True
-
-
 def guess_reward_on(chat_id):
     """Начисляется ли награда за победу в текущей игре (дневной лимит не исчерпан)."""
     with _lock:

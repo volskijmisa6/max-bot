@@ -1,22 +1,22 @@
 from database import (get_user, touch_user, ensure_user, add_balance, spend, set_rank, set_mute, remove_mute,
                       record_message, get_message_author, has_perm, parse_datetime,
-                      get_conn, update_username, update_streak, save_recent_message,
+                      get_conn, update_username, update_streak,
                       init_daily_quests, get_user_quests, update_quest_progress,
                       replace_quest, claim_all_quests_reward,
-                      get_user_pets, buy_pet, feed_pet, collect_pet_income,
-                      check_achievements, get_all_users,
+                      get_user_pets, feed_pet, collect_pet_income,
+                      check_achievements,
                       get_user_boosts, add_boost, has_active_boost,
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
                       mark_lottery_drawn,
                       reset_spam_strikes, subscribe_channel, unsubscribe_channel,
                       claim_channel_bonus_pending, claim_rank_bonus_pending, open_daily_chest,
                       log_mod_action, add_warn, get_active_warns, count_active_warns, remove_active_warn,
-                      clear_active_warns, add_stopword, remove_stopword, get_stopwords, find_stopword,
-                      get_mod_journal, count_mod_actions_today, sum_mod_amount_today,
+                      clear_active_warns, add_stopword, remove_stopword, get_stopwords,
+                      get_mod_journal, count_mod_actions_today,
                       set_user_title)
 from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
-                    AWAY_REPORT, DAILY_CHEST, GOLDEN_HOUR, MODERATION)
+                    AWAY_REPORT, GOLDEN_HOUR, MODERATION)
 from datetime import datetime, timedelta
 import logging
 import random

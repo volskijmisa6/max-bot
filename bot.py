@@ -4,7 +4,6 @@ import logging
 import requests
 import urllib3
 import time
-import hashlib
 import queue
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
@@ -14,27 +13,25 @@ from flask import Flask, request, jsonify
 from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_who_reply, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
-                      cmd_duel, cmd_my_rank, cmd_channel_bonus,
-                      cmd_channel,
+                      cmd_duel, cmd_channel,
                       cmd_gift, cmd_gift_reply, cmd_top, cmd_top_week, cmd_achievements,
-                      cmd_pet_buy, cmd_transfer_owner,
+                      cmd_transfer_owner,
                       cmd_quests, cmd_work_menu, cmd_draw_lottery,
-                      cmd_rank_shop, cmd_rank_info, cmd_buy_rank,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
-                      casino_dice_guess, casino_slots_play, CHANNEL_URL, CHANNEL_BONUS,
+                      casino_dice_guess, casino_slots_play, CHANNEL_BONUS,
                       on_channel_subscribe, on_channel_unsubscribe, lottery_results_text,
                       cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
                       cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
                       cmd_journal, cmd_give_coins, cmd_set_title, mod_check)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
-                      add_balance, spend, set_rank, set_mute, save_recent_message,
-                      buy_pet, update_quest_progress,
+                      add_balance, set_rank, set_mute, save_recent_message,
+                      buy_pet,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
                       grant_daily_channel_bonus, grant_daily_rank_bonus, get_message_author, touch_last_seen,
                       get_lottery_chats_to_draw, draw_lottery, mark_lottery_drawn,
                       has_perm, log_mod_action, find_stopword, get_stopwords)
-from config import RANKS, PETS, ANTISPAM, GAMES
+from config import RANKS, ANTISPAM, GAMES
 from antispam import antispam
 import games
 from hints import start_hint_loop, maybe_send_promo, HOURLY_PROMO, hourly_promo_buttons
