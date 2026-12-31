@@ -112,6 +112,37 @@ def init_db():
                     last_strike_at TIMESTAMP,
                     PRIMARY KEY (chat_id, user_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS warns (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    moderator_id TEXT,
+                    reason TEXT,
+                    active BOOLEAN DEFAULT TRUE,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_warns_chat_user ON warns(chat_id, user_id);
+
+                CREATE TABLE IF NOT EXISTS stopwords (
+                    chat_id TEXT NOT NULL,
+                    word TEXT NOT NULL,
+                    added_by TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (chat_id, word)
+                );
+
+                CREATE TABLE IF NOT EXISTS mod_journal (
+                    id SERIAL PRIMARY KEY,
+                    chat_id TEXT NOT NULL,
+                    actor_id TEXT,
+                    action TEXT NOT NULL,
+                    target_id TEXT,
+                    details TEXT,
+                    amount INTEGER DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS idx_mod_journal_chat ON mod_journal(chat_id, created_at DESC);
             """)
 
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
@@ -128,6 +159,8 @@ def init_db():
             # Недельный лидерборд: сообщения за текущую неделю и дата начала недели (понедельник)
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_messages INTEGER DEFAULT 0")
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_start DATE")
+            # Титул (линейка привилегий): title_creator / title_legend / title_god
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT")
             cur.execute("""UPDATE users SET last_seen_at = COALESCE(last_message_at, joined_at, NOW())
                 WHERE last_seen_at IS NULL""")
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
@@ -515,10 +548,142 @@ def clear_user_recent_messages(chat_id, user_id):
 
 def has_perm(chat_id, user_id, perm):
     from config import RANKS
+    if is_bot_owner(user_id, chat_id):
+        return True
     user = get_user(chat_id, user_id)
     if not user: return False
     rank_data = next((r for r in RANKS if r["name"] == user["rank"]), RANKS[0])
     return perm in rank_data["perms"]
+
+
+# === ПРАВА МОДЕРАЦИИ: варны, стоп-слова, журнал ===
+
+def add_warn(chat_id, user_id, moderator_id, reason=""):
+    """Добавляет предупреждение. Возвращает число активных предупреждений."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO warns (chat_id, user_id, moderator_id, reason)
+                VALUES (%s, %s, %s, %s)""",
+                        (str(chat_id), str(user_id), str(moderator_id), reason or ""))
+            cur.execute("SELECT COUNT(*) AS c FROM warns WHERE chat_id=%s AND user_id=%s AND active=TRUE",
+                        (str(chat_id), str(user_id)))
+            return cur.fetchone()["c"]
+
+
+def get_active_warns(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT * FROM warns WHERE chat_id=%s AND user_id=%s AND active=TRUE
+                ORDER BY created_at DESC""", (str(chat_id), str(user_id)))
+            return cur.fetchall()
+
+
+def count_active_warns(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM warns WHERE chat_id=%s AND user_id=%s AND active=TRUE",
+                        (str(chat_id), str(user_id)))
+            return cur.fetchone()["c"]
+
+
+def remove_active_warn(chat_id, user_id):
+    """Снимает последнее активное предупреждение. True — если что-то снято."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE warns SET active=FALSE WHERE id = (
+                SELECT id FROM warns WHERE chat_id=%s AND user_id=%s AND active=TRUE
+                ORDER BY created_at DESC LIMIT 1) RETURNING id""", (str(chat_id), str(user_id)))
+            return cur.fetchone() is not None
+
+
+def clear_active_warns(chat_id, user_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE warns SET active=FALSE
+                WHERE chat_id=%s AND user_id=%s AND active=TRUE""", (str(chat_id), str(user_id)))
+
+
+def add_stopword(chat_id, word, added_by=None):
+    word = (word or "").strip().lower()
+    if not word: return False
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO stopwords (chat_id, word, added_by) VALUES (%s, %s, %s)
+                ON CONFLICT (chat_id, word) DO NOTHING RETURNING word""",
+                        (str(chat_id), word, str(added_by)))
+            return cur.fetchone() is not None
+
+
+def remove_stopword(chat_id, word):
+    word = (word or "").strip().lower()
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM stopwords WHERE chat_id=%s AND word=%s RETURNING word",
+                        (str(chat_id), word))
+            return cur.fetchone() is not None
+
+
+def get_stopwords(chat_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT word FROM stopwords WHERE chat_id=%s ORDER BY word", (str(chat_id),))
+            return [row["word"] for row in cur.fetchall()]
+
+
+def find_stopword(chat_id, text, words=None):
+    """Возвращает запрещённое слово, найденное в тексте (или None).
+    Слово в конце со звёздочкой («мат*») — совпадение по началу слова.
+    words — заранее загруженный список (экономия запроса к БД)."""
+    if not text: return None
+    import re
+    if words is None:
+        words = get_stopwords(chat_id)
+    lowered = text.lower().replace("ё", "е")
+    for word in words:
+        pattern = word.replace("ё", "е")
+        if pattern.endswith("*"):
+            if re.search(r'(?<!\w)' + re.escape(pattern[:-1]), lowered):
+                return word
+        else:
+            if re.search(r'(?<!\w)' + re.escape(pattern) + r'(?!\w)', lowered):
+                return word
+    return None
+
+
+def log_mod_action(chat_id, actor_id, action, target_id=None, details="", amount=0):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO mod_journal (chat_id, actor_id, action, target_id, details, amount)
+                VALUES (%s, %s, %s, %s, %s, %s)""",
+                        (str(chat_id), str(actor_id), action,
+                         str(target_id) if target_id is not None else None,
+                         details or "", int(amount or 0)))
+
+
+def get_mod_journal(chat_id, limit=10):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT * FROM mod_journal WHERE chat_id=%s
+                ORDER BY created_at DESC, id DESC LIMIT %s""", (str(chat_id), int(limit)))
+            return cur.fetchall()
+
+
+def count_mod_actions_today(chat_id, actor_id):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT COUNT(*) AS c FROM mod_journal
+                WHERE chat_id=%s AND actor_id=%s AND created_at >= CURRENT_DATE""",
+                        (str(chat_id), str(actor_id)))
+            return cur.fetchone()["c"]
+
+
+def sum_mod_amount_today(chat_id, actor_id, action):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT COALESCE(SUM(amount), 0) AS total FROM mod_journal
+                WHERE chat_id=%s AND actor_id=%s AND action=%s AND created_at >= CURRENT_DATE""",
+                        (str(chat_id), str(actor_id), action))
+            return cur.fetchone()["total"] or 0
 
 
 def get_bot_owner(chat_id):
@@ -949,6 +1114,14 @@ def draw_lottery(chat_id):
                             (str(chat_id), str(user_id)))
 
             return winners
+
+
+def set_user_title(chat_id, user_id, title):
+    """Собственный титул пользователя (пустая строка — убрать)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE users SET title=%s WHERE chat_id=%s AND user_id=%s",
+                        (title or "", str(chat_id), str(user_id)))
 
 
 def get_lottery_chats_to_draw():

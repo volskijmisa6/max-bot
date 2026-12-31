@@ -9,10 +9,14 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       buy_lottery_ticket, get_lottery_info, is_bot_owner, set_bot_owner, draw_lottery,
                       mark_lottery_drawn,
                       reset_spam_strikes, subscribe_channel, unsubscribe_channel,
-                      claim_channel_bonus_pending, claim_rank_bonus_pending, open_daily_chest)
+                      claim_channel_bonus_pending, claim_rank_bonus_pending, open_daily_chest,
+                      log_mod_action, add_warn, get_active_warns, count_active_warns, remove_active_warn,
+                      clear_active_warns, add_stopword, remove_stopword, get_stopwords, find_stopword,
+                      get_mod_journal, count_mod_actions_today, sum_mod_amount_today,
+                      set_user_title)
 from config import (RANKS, ECONOMY, JOBS, PETS, CHESTS, CASINO,
                     ACHIEVEMENTS, BOOSTS, LOTTERY, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
-                    AWAY_REPORT, DAILY_CHEST, GOLDEN_HOUR)
+                    AWAY_REPORT, DAILY_CHEST, GOLDEN_HOUR, MODERATION)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -49,6 +53,99 @@ def get_rank_data(rank_name):
     for r in RANKS:
         if r["name"] == rank_name: return r
     return RANKS[0]
+
+
+# ===== 🛡 ПРАВА МОДЕРАЦИИ (ранги 9–14) =====
+
+MOD_ACTION_LABELS = {
+    "warn": "предупреждение", "unwarn": "снятие предупреждения",
+    "mute": "мут", "unmute": "размут", "ban": "бан", "unban": "разбан",
+    "delete_msg": "удаление сообщения", "clean": "очистка сообщений",
+    "stopword_add": "стоп-слово +", "stopword_remove": "стоп-слово −",
+    "pin": "закрепление сообщения", "unpin": "открепление сообщения",
+    "give_coins": "выдача монет", "chat_title": "название чата",
+    "chat_desc": "описание чата", "chat_icon": "аватар чата",
+    "announce": "объявление", "chat_admin_add": "назначение админа MAX",
+    "chat_admin_remove": "снятие админа MAX", "assign_rank": "назначение роли",
+}
+
+
+def rank_id_of(user):
+    """Числовой ID ранга пользователя (0 — если записи нет)."""
+    if not user: return 0
+    return get_rank_data(user["rank"])["id"]
+
+
+def fmt_mute_hours(hours):
+    """«1 ч», «6 ч», «24 ч», «3 сут», «7 сут», «30 сут»."""
+    if hours >= 24 and hours % 24 == 0:
+        return f"{hours // 24} сут"
+    return f"{hours} ч"
+
+
+def _hierarchy_error(chat_id, actor_id, target_id):
+    """Нельзя наказать равного или более высокого рангом (кроме БОГа и владельца бота)."""
+    if str(actor_id) == str(target_id):
+        return "❌ Нельзя применить действие к себе!"
+    if is_bot_owner(actor_id, chat_id):
+        return None
+    actor_rank = rank_id_of(get_user(chat_id, actor_id))
+    target_rank = rank_id_of(get_user(chat_id, target_id))
+    if actor_rank >= 14:  # БОГ
+        return None
+    if target_rank >= actor_rank:
+        return "❌ Нельзя: у участника такой же или более высокий ранг!"
+    return None
+
+
+def _daily_limit_error(chat_id, user_id):
+    """Дневной лимит действий модерации по рангу (БОГ и владелец — без лимита)."""
+    if is_bot_owner(user_id, chat_id):
+        return None
+    limit = MODERATION["daily_limits"].get(rank_id_of(get_user(chat_id, user_id)))
+    if limit is None:
+        return None
+    if count_mod_actions_today(chat_id, user_id) >= limit:
+        return f"❌ Дневной лимит действий модерации исчерпан ({limit}). Попробуй завтра."
+    return None
+
+
+def mod_check(chat_id, user_id, perm, target_id=None):
+    """Проверка права, иерархии (если указан target_id) и дневного лимита.
+    Возвращает текст ошибки или None — всё можно."""
+    if not has_perm(chat_id, user_id, perm):
+        return "❌ Нет прав!"
+    if target_id is not None:
+        err = _hierarchy_error(chat_id, user_id, target_id)
+        if err:
+            return err
+    return _daily_limit_error(chat_id, user_id)
+
+
+def max_mute_hours(chat_id, user_id):
+    """Максимальная длительность мута (часы) по правам ранга; 0 — мутить нельзя."""
+    if is_bot_owner(user_id, chat_id):
+        return MODERATION["mute_hours"][0][1]
+    user = get_user(chat_id, user_id)
+    rank_data = get_rank_data(user["rank"]) if user else RANKS[0]
+    for perm, hours in MODERATION["mute_hours"]:
+        if perm in rank_data.get("perms", []):
+            return hours
+    return 0
+
+
+def cmd_set_title(chat_id, user_id, title):
+    """Свой титул (perm title_creator). Пустой аргумент или «сбросить» — убрать."""
+    if not has_perm(chat_id, user_id, "title_creator"):
+        return "❌ Нет прав!"
+    title = (title or "").strip().strip('*_`~')
+    if title.lower() in ("сбросить", "убрать", "нет", ""):
+        set_user_title(chat_id, user_id, "")
+        return "✅ Титул убран."
+    if len(title) > 30:
+        return "❌ Титул — до 30 символов"
+    set_user_title(chat_id, user_id, title)
+    return f"✅ Твой титул: **{title}**"
 
 
 def fmt_away(seconds):
@@ -178,6 +275,9 @@ def cmd_profile(chat_id, user_id):
 🎁 Подарков отправлено: **{user['gifts_sent'] or 0}**
 ⚡ Бустов куплено: **{user['boosts_count'] or 0}**
 🎁 Ежедневный бонус: **{rank_data['daily_coins']}** монет"""
+
+    if user.get("title"):
+        text += f"\n🏷 Титул: **{user['title']}**"
 
     if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
         until = parse_datetime(user["mute_until"])
@@ -829,16 +929,71 @@ def cmd_help(chat_id, user_id):
 автоматически удаляются; со 2-го нарушения — мут (10 мин → 1 ч → 6 ч → 24 ч),
 за злостный спам — удаление из чата вместе с сообщениями."""
 
-    if has_perm(chat_id, user_id, "mute_1h"):
+    if has_perm(chat_id, user_id, "warn"):
         text += """
 
 ━━━━━━━━━━━━━━━━━━
-👮 **Модераторы:**
+👮 **Модератор:**
 • Ответь на сообщение + `/мут` — мут на 1 час
+• `/мут <ID> <часы>` — мут на срок (максимум зависит от ранга)
+• `/размут <ID>` или ответь на сообщение + `/размут` — снять мут
+• Ответь на сообщение + `/варн [причина]` или `/варн <ID> [причина]` — предупреждение (3 варна → автомул на час)
+• `/варны <ID>` или ответь на сообщение + `/варны` — история предупреждений
+• Ответь на сообщение + `/удалить` — удалить сообщение"""
+
+    if has_perm(chat_id, user_id, "ban"):
+        text += """
 • Ответь на сообщение + `/бан` — удалить из чата с запретом возврата
 • Ответь на сообщение + `/разбан` или `/разбан <ID>` — вернуть в чат (снять бан)
-• `/мут <ID> <часы>` — ручной мут
-• `/размут <ID>` или ответь на сообщение + `/размут` — снять мут"""
+• `/снять_варн <ID>` или ответь на сообщение + `/снять_варн` — снять предупреждение"""
+
+    if has_perm(chat_id, user_id, "clean_messages"):
+        text += """
+• `/очистить <ID> [N]` или ответь на сообщение + `/очистить [N]` — удалить последние N сообщений (до 50 по умолчанию)
+• `/стопслово <слово>` — запретить слово (`слово*` — по началу слова)
+• `/разстопслово <слово>` — снять запрет
+• `/стопслова` — список запрещённых слов
+• `/журнал [N]` — последние действия модерации"""
+
+    if has_perm(chat_id, user_id, "pin_msg"):
+        text += """
+• Ответь на сообщение + `/закрепить` — закрепить сообщение
+• `/открепить` — открепить сообщение"""
+
+    if has_perm(chat_id, user_id, "title_creator"):
+        text += """
+• `/титул <текст>` — поставить свой титул (`/титул сбросить` — убрать)"""
+
+    if has_perm(chat_id, user_id, "give_coins"):
+        text += """
+• `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>` — выдать монеты (до 5000 в день)"""
+
+    if has_perm(chat_id, user_id, "draw_lottery"):
+        text += """
+• `/розыгрыш` — запустить лотерею вручную"""
+
+    if has_perm(chat_id, user_id, "stats"):
+        text += """
+• `/статистика` — статистика чата"""
+
+    if has_perm(chat_id, user_id, "edit_chat_title"):
+        text += """
+• `/название <текст>` — изменить название чата
+• `/описание <текст>` — изменить описание чата (`/описание сбросить` — очистить)
+• `/аватар <url>` — изменить аватар чата"""
+
+    if has_perm(chat_id, user_id, "announce"):
+        text += """
+• `/объявление <текст>` — объявление от имени бота с закреплением"""
+
+    if has_perm(chat_id, user_id, "chat_admins"):
+        text += """
+• `/админ <ID>` или ответь на сообщение + `/админ` — назначить администратора MAX в чате
+• `/снять_админа <ID>` или ответь на сообщение + `/снять_админа` — снять администратора MAX в чате"""
+
+    if has_perm(chat_id, user_id, "assign_roles"):
+        text += """
+• `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>` — назначить роль"""
 
     if is_bot_owner(user_id, chat_id):
         text += """
@@ -846,11 +1001,8 @@ def cmd_help(chat_id, user_id):
 ━━━━━━━━━━━━━━━━━━
 👑 **Владелец:**
 • `/передать_владельца <ID>` или ответь на сообщение + `/передать_владельца` — передать права владельца
-• `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` или ответь на сообщение + `/забрать <сумма>` — забрать монеты
-• `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>` — назначить роль
-• `/статистика` — статистика чата
-• `/розыгрыш` — запустить лотерею вручную"""
+• Владельцу доступны все права модерации (см. выше)"""
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
@@ -860,12 +1012,14 @@ def cmd_reply_mute(chat_id, moderator_id, reply_message_id):
         return "❌ Нет прав!"
     target_id = get_message_author(chat_id, reply_message_id)
     if not target_id: return "❌ Не удалось найти автора сообщения"
-    if str(target_id) == str(moderator_id): return "❌ Нельзя мутить себя!"
+    err = mod_check(chat_id, moderator_id, "mute_1h", target_id)
+    if err: return err
     target_user = get_user(chat_id, target_id)
     if not target_user: return "❌ Пользователь не найден"
     until = set_mute(chat_id, target_id, 1)
     antispam.invalidate(chat_id, target_id)
     antispam.mark_muted(chat_id, target_id, until, get_user_name(target_user))
+    log_mod_action(chat_id, moderator_id, "mute", target_id, "1 ч")
     moderator = get_user(chat_id, moderator_id)
     return {
         "text": f"🚫 **{get_user_name(target_user)}** получил мут на **1 час** (до {until.strftime('%H:%M')}).\n👮 Модератор: **{get_user_name(moderator)}**",
@@ -877,29 +1031,228 @@ def cmd_reply_mute(chat_id, moderator_id, reply_message_id):
 def cmd_mute(chat_id, user_id, target_id, hours_str):
     if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
     try:
-        hours = int(hours_str.replace('h', '').replace('ч', ''))
+        hours = int(str(hours_str).lower().replace('h', '').replace('ч', '').replace('д', '').replace('с', '').strip())
     except:
         return "❌ Формат: `/мут <ID> <часы>`"
-    if hours > 1 and not has_perm(chat_id, user_id, "mute_6h"): return "❌ Максимум 1 час"
-    if hours > 6 and not has_perm(chat_id, user_id, "mute_24h"): return "❌ Максимум 6 часов"
-    if hours > 24: return "❌ Максимум 24 часа"
+    if hours < 1:
+        return "❌ Минимум 1 час"
+    max_hours = max_mute_hours(chat_id, user_id)
+    if hours > max_hours:
+        return f"❌ Максимум {fmt_mute_hours(max_hours)} для твоего ранга"
+    err = mod_check(chat_id, user_id, "mute_1h", target_id)
+    if err: return err
     target_user = get_user(chat_id, target_id)
     if not target_user: return "❌ Пользователь не найден"
     until = set_mute(chat_id, target_id, hours)
     antispam.invalidate(chat_id, target_id)
     antispam.mark_muted(chat_id, target_id, until, get_user_name(target_user))
-    return f"🚫 **{get_user_name(target_user)}** в муте до **{until.strftime('%H:%M %d.%m')}** ({hours}ч)"
+    log_mod_action(chat_id, user_id, "mute", target_id, fmt_mute_hours(hours))
+    return f"🚫 **{get_user_name(target_user)}** в муте до **{until.strftime('%H:%M %d.%m')}** ({fmt_mute_hours(hours)})"
 
 
 def cmd_unmute(chat_id, user_id, target_id):
     if not has_perm(chat_id, user_id, "mute_1h"): return "❌ Нет прав!"
+    err = mod_check(chat_id, user_id, "mute_1h", target_id)
+    if err: return err
+    target_user = get_user(chat_id, target_id)
     remove_mute(chat_id, target_id)
     reset_spam_strikes(chat_id, target_id)
     antispam.invalidate(chat_id, target_id)
-    target_user = get_user(chat_id, target_id)
     if target_user:
+        log_mod_action(chat_id, user_id, "unmute", target_id)
         return f"✅ **{get_user_name(target_user)}** размучен."
     return "❌ Пользователь не найден"
+
+
+# ===== ⚠️ Варны, удаление сообщений, закреп, очистка, стоп-слова, журнал =====
+
+def cmd_warn(chat_id, moderator_id, target_id, reason=""):
+    err = mod_check(chat_id, moderator_id, "warn", target_id)
+    if err: return err
+    target = get_user(chat_id, target_id)
+    if not target: return "❌ Пользователь не найден"
+    reason = (reason or "").strip()[:200]
+    count = add_warn(chat_id, target_id, moderator_id, reason)
+    log_mod_action(chat_id, moderator_id, "warn", target_id, reason)
+    moderator = get_user(chat_id, moderator_id)
+    limit = MODERATION["warn_automute"]
+    text = f"⚠️ **{get_user_name(target)}** получил предупреждение (**{count}/{limit}**)."
+    if reason:
+        text += f"\n📝 Причина: {reason}"
+    text += f"\n👮 Модератор: **{get_user_name(moderator)}**"
+    if count >= limit:
+        hours = MODERATION["warn_automute_hours"]
+        until = set_mute(chat_id, target_id, hours)
+        antispam.invalidate(chat_id, target_id)
+        antispam.mark_muted(chat_id, target_id, until, get_user_name(target))
+        clear_active_warns(chat_id, target_id)
+        text += (f"\n\n🚫 Лимит предупреждений исчерпан — автомул на **{fmt_mute_hours(hours)}** "
+                 f"(до {until.strftime('%H:%M %d.%m')}).")
+    return text
+
+
+def cmd_warns(chat_id, requester_id, target_id):
+    if not has_perm(chat_id, requester_id, "warn"):
+        return "❌ Нет прав!"
+    target = get_user(chat_id, target_id)
+    if not target: return "❌ Пользователь не найден"
+    warns = get_active_warns(chat_id, target_id)
+    if not warns:
+        return f"✅ У **{get_user_name(target)}** нет активных предупреждений."
+    text = f"⚠️ **Предупреждения {get_user_name(target)}** (активных: {len(warns)}):\n"
+    for i, w in enumerate(warns[:10], 1):
+        mod = get_user(chat_id, w.get("moderator_id")) if w.get("moderator_id") else None
+        when = w["created_at"].strftime("%d.%m %H:%M") if w.get("created_at") else ""
+        mod_name = get_user_name(mod) if mod else f"ID:{w.get('moderator_id')}"
+        text += f"{i}. {when} — {w.get('reason') or 'без причины'} (👮 {mod_name})\n"
+    return text
+
+
+def cmd_unwarn(chat_id, moderator_id, target_id):
+    err = mod_check(chat_id, moderator_id, "unwarn", target_id)
+    if err: return err
+    target = get_user(chat_id, target_id)
+    if not target: return "❌ Пользователь не найден"
+    if not remove_active_warn(chat_id, target_id):
+        return f"❌ У **{get_user_name(target)}** нет активных предупреждений."
+    log_mod_action(chat_id, moderator_id, "unwarn", target_id)
+    left = count_active_warns(chat_id, target_id)
+    return f"✅ Снято предупреждение с **{get_user_name(target)}**. Осталось активных: **{left}**."
+
+
+def cmd_delete_message(chat_id, moderator_id, reply_mid):
+    """Проверка прав на удаление сообщения. Возвращает dict {mid, target_id, text} или текст ошибки."""
+    err = mod_check(chat_id, moderator_id, "delete_msg")
+    if err: return err
+    author_id = get_message_author(chat_id, reply_mid)
+    if author_id:
+        err = _hierarchy_error(chat_id, moderator_id, author_id)
+        if err: return err
+    log_mod_action(chat_id, moderator_id, "delete_msg", author_id)
+    author = get_user(chat_id, author_id) if author_id else None
+    name = get_user_name(author) if author else "участника"
+    return {"mid": reply_mid, "target_id": author_id, "text": f"🗑 Сообщение {name} удалено."}
+
+
+def cmd_pin(chat_id, moderator_id, reply_mid):
+    """Проверка прав на закрепление. Возвращает dict {mid, text} или текст ошибки."""
+    err = mod_check(chat_id, moderator_id, "pin_msg")
+    if err: return err
+    log_mod_action(chat_id, moderator_id, "pin", None, reply_mid)
+    return {"mid": reply_mid, "text": "📌 Сообщение закреплено."}
+
+
+def cmd_unpin(chat_id, moderator_id):
+    """Проверка прав на открепление. Возвращает текст ошибки или None."""
+    err = mod_check(chat_id, moderator_id, "pin_msg")
+    if err: return err
+    log_mod_action(chat_id, moderator_id, "unpin")
+    return None
+
+
+def cmd_clean_user(chat_id, moderator_id, target_id, limit):
+    """Проверка прав на массовое удаление сообщений. Возвращает dict или текст ошибки."""
+    err = mod_check(chat_id, moderator_id, "clean_messages", target_id)
+    if err: return err
+    target = get_user(chat_id, target_id)
+    if not target: return "❌ Пользователь не найден"
+    try:
+        limit = int(limit)
+    except Exception:
+        limit = MODERATION["clean_default"]
+    limit = max(1, min(limit, MODERATION["clean_max"]))
+    log_mod_action(chat_id, moderator_id, "clean", target_id, f"до {limit} сообщений")
+    name = get_user_name(target)
+    return {"target_id": target_id, "limit": limit,
+            "text": f"🧹 Удаляю последние сообщения **{name}** (до {limit})…",
+            "announce": f"🧹 Очистка сообщений **{name}**: удалено {{deleted}}."}
+
+
+def cmd_stopword_add(chat_id, user_id, word):
+    err = mod_check(chat_id, user_id, "stopwords")
+    if err: return err
+    word = (word or "").strip().lower()
+    if len(word) < 2:
+        return "❌ Формат: `/стопслово <слово>` (от 2 символов; `слово*` — по началу слова)"
+    if len(word) > 40:
+        return "❌ Слишком длинное слово (до 40 символов)"
+    if not add_stopword(chat_id, word, user_id):
+        return f"❌ Слово «{word}» уже в списке."
+    log_mod_action(chat_id, user_id, "stopword_add", None, word)
+    return f"✅ Слово «{word}» запрещено в этом чате."
+
+
+def cmd_stopword_remove(chat_id, user_id, word):
+    err = mod_check(chat_id, user_id, "stopwords")
+    if err: return err
+    word = (word or "").strip().lower()
+    if not word:
+        return "❌ Формат: `/разстопслово <слово>`"
+    if not remove_stopword(chat_id, word):
+        return f"❌ Слова «{word}» нет в списке."
+    log_mod_action(chat_id, user_id, "stopword_remove", None, word)
+    return f"✅ Слово «{word}» снова разрешено."
+
+
+def cmd_stopwords_list(chat_id, user_id):
+    if not has_perm(chat_id, user_id, "stopwords"):
+        return "❌ Нет прав!"
+    words = get_stopwords(chat_id)
+    if not words:
+        return "📄 Запрещённых слов в этом чате нет."
+    return "🚫 **Запрещённые слова:**\n" + ", ".join(words)
+
+
+def cmd_journal(chat_id, user_id, n_str=None):
+    if not has_perm(chat_id, user_id, "journal"):
+        return "❌ Нет прав!"
+    limit = MODERATION["journal_default"]
+    if n_str:
+        try:
+            limit = max(1, min(int(n_str), MODERATION["journal_max"]))
+        except Exception:
+            pass
+    rows = get_mod_journal(chat_id, limit)
+    if not rows:
+        return "📜 Журнал действий модерации пуст."
+    text = "📜 **Журнал действий модерации:**\n"
+    for row in rows:
+        when = row["created_at"].strftime("%d.%m %H:%M") if row.get("created_at") else ""
+        actor = get_user(chat_id, row["actor_id"]) if row.get("actor_id") else None
+        target = get_user(chat_id, row["target_id"]) if row.get("target_id") else None
+        label = MOD_ACTION_LABELS.get(row["action"], row["action"])
+        line = f"• {when} — **{get_user_name(actor)}** → {label}"
+        if target:
+            line += f" ({get_user_name(target)})"
+        if row.get("amount"):
+            line += f" — {row['amount']} монет"
+        if row.get("details"):
+            line += f" — {row['details'][:80]}"
+        text += line + "\n"
+    return text
+
+
+def cmd_give_coins(chat_id, moderator_id, target_id, amount_str):
+    """Выдача монет по праву give_coins. Возвращает текст ответа (без отправки)."""
+    err = mod_check(chat_id, moderator_id, "give_coins")
+    if err: return err
+    try:
+        amount = int(amount_str)
+    except Exception:
+        return "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`"
+    if amount <= 0:
+        return "❌ Сумма должна быть больше 0"
+    if not get_user(chat_id, target_id):
+        return "❌ Пользователь не найден"
+    if not is_bot_owner(moderator_id, chat_id):
+        spent_today = sum_mod_amount_today(chat_id, moderator_id, "give_coins")
+        limit = MODERATION["give_daily_limit"]
+        if spent_today + amount > limit:
+            return f"❌ Дневной лимит выдачи: {limit} монет (уже выдано {spent_today})"
+    add_balance(chat_id, target_id, amount)
+    log_mod_action(chat_id, moderator_id, "give_coins", target_id, "", amount)
+    target = get_user(chat_id, target_id)
+    return f"✅ **{get_user_name(target)}** получил **{amount}** монет"
 
 
 def cmd_who_is(chat_id, query):
@@ -961,7 +1314,7 @@ def cmd_who_reply(chat_id, reply_message_id):
 
 
 def cmd_reply_ban(chat_id, moderator_id, reply_message_id):
-    if not has_perm(chat_id, moderator_id, "mute_1h"):
+    if not has_perm(chat_id, moderator_id, "ban"):
         return "❌ Нет прав!"
     target_id = get_message_author(chat_id, reply_message_id)
     if not target_id:
@@ -970,13 +1323,12 @@ def cmd_reply_ban(chat_id, moderator_id, reply_message_id):
 
 
 def cmd_ban(chat_id, moderator_id, target_id):
-    if not has_perm(chat_id, moderator_id, "mute_1h"):
-        return "❌ Нет прав!"
-    if str(target_id) == str(moderator_id):
-        return "❌ Нельзя забанить себя!"
+    err = mod_check(chat_id, moderator_id, "ban", target_id)
+    if err: return err
     target_user = get_user(chat_id, target_id)
     moderator = get_user(chat_id, moderator_id)
     name = get_user_name(target_user) if target_user else f"ID:{target_id}"
+    log_mod_action(chat_id, moderator_id, "ban", target_id)
     return {
         "text": f"⛔ **{name}** забанен в чате — удалён и не сможет вернуться.\n👮 Модератор: **{get_user_name(moderator)}**",
         "target_id": target_id,
@@ -985,11 +1337,12 @@ def cmd_ban(chat_id, moderator_id, target_id):
 
 
 def cmd_unban(chat_id, moderator_id, target_id):
-    if not has_perm(chat_id, moderator_id, "mute_1h"):
-        return "❌ Нет прав!"
+    err = mod_check(chat_id, moderator_id, "ban")
+    if err: return err
     target_user = get_user(chat_id, target_id)
     moderator = get_user(chat_id, moderator_id)
     name = get_user_name(target_user) if target_user else f"ID:{target_id}"
+    log_mod_action(chat_id, moderator_id, "unban", target_id)
     return {
         "text": f"✅ **{name}** разбанен — снова может писать в чат.\n👮 Модератор: **{get_user_name(moderator)}**",
         "target_id": str(target_id),
@@ -998,7 +1351,7 @@ def cmd_unban(chat_id, moderator_id, target_id):
 
 
 def cmd_reply_unban(chat_id, moderator_id, reply_message_id):
-    if not has_perm(chat_id, moderator_id, "mute_1h"):
+    if not has_perm(chat_id, moderator_id, "ban"):
         return "❌ Нет прав!"
     target_id = get_message_author(chat_id, reply_message_id)
     if not target_id:
@@ -1214,8 +1567,8 @@ def lottery_results_text(chat_id, winners):
 
 
 def cmd_draw_lottery(chat_id, user_id):
-    if not is_bot_owner(user_id, chat_id):
-        return "❌ Только владелец может запускать розыгрыш!"
+    if not (is_bot_owner(user_id, chat_id) or has_perm(chat_id, user_id, "draw_lottery")):
+        return "❌ Нет прав!"
 
     winners = draw_lottery(chat_id)
     if not winners:

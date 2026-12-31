@@ -10,6 +10,30 @@ AWAY_REPORT = {
     "min_minutes": 15,  # с какого отсутствия показывать отчёт при сообщении в чат
 }
 
+# Базовые наборы прав модерации (накапливаются по рангам 9–14)
+_MOD_PERMS = ["warn", "delete_msg"]
+_ADMIN_PERMS = _MOD_PERMS + ["ban", "unwarn"]
+_MAIN_ADMIN_PERMS = _ADMIN_PERMS + ["clean_messages", "stopwords", "journal"]
+_ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["pin_msg", "draw_lottery", "stats"]
+_IMMORTAL_PERMS = _ULTRA_PERMS + ["give_coins", "title_creator",
+                                  "edit_chat_title", "edit_chat_desc", "edit_chat_icon"]
+_GOD_PERMS = _IMMORTAL_PERMS + ["announce", "chat_admins", "assign_roles"]
+
+# Права модерации (ранги 9–14)
+MODERATION = {
+    # самые длинные муты: первое совпадение по правам ранга
+    "mute_hours": [("mute_30d", 720), ("mute_7d", 168), ("mute_72h", 72),
+                   ("mute_24h", 24), ("mute_6h", 6), ("mute_1h", 1)],
+    "daily_limits": {9: 20, 10: 40, 11: 80, 12: 150, 13: 300},  # БОГ (14) — без лимита
+    "warn_automute": 3,        # столько активных варнов → автомул
+    "warn_automute_hours": 1,
+    "give_daily_limit": 5000,  # сколько монет можно выдать в день (give_coins)
+    "clean_default": 50,       # /очистить без числа — последние N сообщений
+    "clean_max": 100,
+    "journal_default": 10,
+    "journal_max": 30,
+}
+
 # 15 Ролей
 RANKS = [
     {"id": 0,  "name": "Новичок",              "icon": "🌱", "min_invites": 0,   "daily_coins": 0,   "perms": [], "work_multiplier": 1.0, "unlocked_jobs": ["kurier"]},
@@ -21,12 +45,12 @@ RANKS = [
     {"id": 6,  "name": "Мастер",               "icon": "⭐", "min_invites": 10,  "daily_coins": 150, "perms": ["color_purple", "create_event"], "work_multiplier": 2.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
     {"id": 7,  "name": "Гуру",                 "icon": "🧙", "min_invites": 15,  "daily_coins": 175, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.2, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
     {"id": 8,  "name": "Легенда",              "icon": "🌟", "min_invites": 20,  "daily_coins": 200, "perms": ["color_purple", "frame_star"], "work_multiplier": 2.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer"]},
-    {"id": 9,  "name": "Модератор",            "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"], "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 10, "name": "Администратор",        "icon": "🏛️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"], "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 11, "name": "Главный администратор","icon": "🏰", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 12, "name": "Ультра администратор", "icon": "⚡", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 13, "name": "Бессмертный",          "icon": "👻", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 14, "name": "БОГ",                  "icon": "👑", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "assign_roles", "mute_1h", "mute_6h", "mute_24h"], "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 9,  "name": "Модератор",            "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"] + _MOD_PERMS, "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 10, "name": "Администратор",        "icon": "🏛️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"] + _ADMIN_PERMS, "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 11, "name": "Главный администратор","icon": "🏰", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"] + _MAIN_ADMIN_PERMS, "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 12, "name": "Ультра администратор", "icon": "⚡", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h", "mute_72h"] + _ULTRA_PERMS, "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 13, "name": "Бессмертный",          "icon": "👻", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h", "mute_72h", "mute_7d"] + _IMMORTAL_PERMS, "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 14, "name": "БОГ",                  "icon": "👑", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "mute_1h", "mute_6h", "mute_24h", "mute_72h", "mute_7d", "mute_30d"] + _GOD_PERMS, "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
 ]
 
 # Цена замены квеста по ID ранга
@@ -200,9 +224,9 @@ INVITE_HINTS = {
 # Авто-рассылка о канале и приглашениях (hints.py).
 # Текст тот же, что у /инфо: /инфо — ручной вызов рассылки, дублирование задумано.
 PROMO = {
-    "interval_hours": 12,  # 2 раза в день
-    "night_start": 22,     # не писать с 22:00
-    "night_end": 8,        # ... до 08:00
+    "interval_minutes": 15,  # каждые 15 минут
+    "night_start": 0,        # не писать с 00:00
+    "night_end": 7,          # ... до 07:00
 }
 
 MAX_API_TOKEN = "YOUR_TOKEN_HERE"

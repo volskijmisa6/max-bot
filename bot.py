@@ -23,13 +23,17 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
                       casino_dice_guess, casino_slots_play, CHANNEL_URL, CHANNEL_BONUS,
-                      on_channel_subscribe, on_channel_unsubscribe, lottery_results_text)
+                      on_channel_subscribe, on_channel_unsubscribe, lottery_results_text,
+                      cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
+                      cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
+                      cmd_journal, cmd_give_coins, cmd_set_title, mod_check)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, spend, set_rank, set_mute, save_recent_message,
                       buy_pet, update_quest_progress,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
                       grant_daily_channel_bonus, grant_daily_rank_bonus, get_message_author, touch_last_seen,
-                      get_lottery_chats_to_draw, draw_lottery, mark_lottery_drawn)
+                      get_lottery_chats_to_draw, draw_lottery, mark_lottery_drawn,
+                      has_perm, log_mod_action, find_stopword, get_stopwords)
 from config import RANKS, PETS, ANTISPAM, GAMES
 from antispam import antispam
 import games
@@ -99,8 +103,13 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
     try:
         response = _api_session().post(api_url, params=params, json=payload, headers=headers, timeout=10)
         logger.info(f"[API] Статус: {response.status_code}")
+        try:
+            return response.json()
+        except Exception:
+            return None
     except Exception as e:
         logger.error(f"[API] Ошибка: {e}")
+        return None
 
 
 def api_delete(chat_id, message_id, timeout=3):
@@ -226,6 +235,90 @@ def api_add_member(chat_id, user_id):
     except Exception as e:
         logger.error(f"[UNBAN] Ошибка добавления участника {user_id}: {e}")
         return False
+
+
+def _api_request(method, path, json_body=None, params=None, timeout=10):
+    """Универсальный запрос к MAX API. Возвращает (status_code, body_dict)."""
+    url = f"https://platform-api2.max.ru{path}"
+    headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
+    try:
+        r = _api_session().request(method, url, json=json_body, params=params, headers=headers, timeout=timeout)
+        try:
+            body = r.json()
+        except Exception:
+            body = {}
+        logger.info(f"[API {method}] {path}: {r.status_code}")
+        return r.status_code, body if isinstance(body, dict) else {}
+    except Exception as e:
+        logger.error(f"[API {method}] Ошибка {path}: {e}")
+        return 0, {}
+
+
+def api_pin_message(chat_id, message_id, notify=True):
+    """Закрепление сообщения: PUT /chats/{chatId}/pin. Возвращает (ok, status)."""
+    status, body = _api_request("PUT", f"/chats/{chat_id}/pin",
+                                json_body={"message_id": str(message_id), "notify": bool(notify)})
+    return status == 200 or body.get("success") in (True, "true"), status
+
+
+def api_unpin_message(chat_id):
+    """Открепление сообщения: DELETE /chats/{chatId}/pin. Возвращает (ok, status)."""
+    status, body = _api_request("DELETE", f"/chats/{chat_id}/pin")
+    return status == 200 or body.get("success") in (True, "true"), status
+
+
+def api_patch_chat(chat_id, fields):
+    """Изменение информации о чате: PATCH /chats/{chatId}. Возвращает (ok, status)."""
+    status, body = _api_request("PATCH", f"/chats/{chat_id}", json_body=fields)
+    return status == 200, status
+
+
+def api_add_chat_admin(chat_id, user_id, permissions=None, alias="Администратор чата"):
+    """Назначение администратора MAX в чате: POST /chats/{chatId}/members/admins."""
+    if permissions is None:
+        permissions = ["read_all_messages", "add_remove_members", "add_admins",
+                       "change_chat_info", "pin_message", "write"]
+    uid = int(user_id) if str(user_id).lstrip("-").isdigit() else str(user_id)
+    payload = {"admins": [{"user_id": uid, "permissions": permissions, "alias": alias}]}
+    status, body = _api_request("POST", f"/chats/{chat_id}/members/admins", json_body=payload)
+    return status == 200, status
+
+
+def api_remove_chat_admin(chat_id, user_id):
+    """Снятие администратора MAX в чате: DELETE /chats/{chatId}/members/admins/{userId}."""
+    status, body = _api_request("DELETE", f"/chats/{chat_id}/members/admins/{user_id}")
+    return status == 200, status
+
+
+def _extract_mid(response):
+    """mid отправленного сообщения из ответа POST /messages (или None)."""
+    if not isinstance(response, dict):
+        return None
+    body = response.get("body") if isinstance(response.get("body"), dict) else {}
+    if body.get("mid"):
+        return body["mid"]
+    if response.get("mid"):
+        return response["mid"]
+    msg = response.get("message") if isinstance(response.get("message"), dict) else {}
+    mbody = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    return mbody.get("mid")
+
+
+def clean_user_messages(chat_id, target_id, limit, announce_text=None):
+    """Фоновое удаление последних N сообщений пользователя (MAX: не более 2 удалений/сек)."""
+    deleted = 0
+    try:
+        ids = get_user_message_ids(chat_id, target_id, limit=limit)
+        delay = ANTISPAM.get("delete_rate_sec", 0.6)
+        for mid in ids:
+            if api_delete(chat_id, mid):
+                deleted += 1
+            time.sleep(delay)
+        logger.info(f"[CLEAN] Удалено сообщений {target_id} в {chat_id}: {deleted} из {len(ids)}")
+    except Exception as e:
+        logger.error(f"[CLEAN] Ошибка удаления сообщений {target_id}: {e}")
+    if announce_text:
+        api_send(chat_id, announce_text.format(deleted=deleted))
 
 
 def unban_user(chat_id, user_id, name=None, announce=None):
@@ -371,6 +464,40 @@ def _reply_target_id(chat_id, message):
     return get_message_author(chat_id, reply_mid)
 
 
+# 🚫 Стоп-слова чата: кэш в памяти (меньше запросов к БД на каждое сообщение)
+_stopwords_cache = {}
+STOPWORDS_CACHE_TTL = 60
+
+
+def _chat_stopwords(chat_id):
+    key = str(chat_id)
+    cached = _stopwords_cache.get(key)
+    now = time.time()
+    if cached and now - cached[1] < STOPWORDS_CACHE_TTL:
+        return cached[0]
+    words = get_stopwords(chat_id)
+    _stopwords_cache[key] = (words, now)
+    return words
+
+
+def _stopword_bypass(chat_id, user_id):
+    """Модераторы с правом stopwords (ранг 11+) и владелец бота — не под фильтром."""
+    user = antispam._cached_user(str(chat_id), str(user_id))
+    if not user:
+        return False
+    if antispam._owner_id(str(chat_id)) == str(user_id):
+        return True
+    rank_name = user.get("rank") or ""
+    rank_data = next((r for r in RANKS if r["name"] == rank_name), RANKS[0])
+    return "stopwords" in rank_data.get("perms", [])
+
+
+_CHAT_ADMIN_403 = ("⚠️ Не удалось изменить чат: бот должен быть администратором чата "
+                   "с правом «Изменение информации о чате».")
+_CHAT_ADMIN_403_ADMIN = ("⚠️ Не удалось выполнить: бот должен быть администратором чата "
+                         "с правом «Добавление администраторов».")
+
+
 def _process_update(data):
     """Обработка события в фоне — вебхук к этому моменту уже ответил MAX 200 OK."""
     try:
@@ -429,6 +556,17 @@ def _process_update(data):
                     elif spam.get("announce"):
                         api_send(chat_id, spam["announce"])
                     return
+
+            # 🚫 Стоп-слова чата: удалить сообщение с запрещённым словом
+            if (update_type == "message_created" and text and not text.startswith("/")
+                    and current_message_id):
+                words = _chat_stopwords(chat_id)
+                if words and not _stopword_bypass(chat_id, user_id):
+                    banned = find_stopword(chat_id, text, words=words)
+                    if banned:
+                        fast_delete_now(chat_id, current_message_id)
+                        api_send(chat_id, f"🚫 **{username}**, слово «{banned}» запрещено в этом чате.")
+                        return
 
             if current_message_id:
                 save_recent_message(chat_id, current_message_id, user_id)
@@ -545,6 +683,133 @@ def _process_update(data):
                 else:
                     api_send(chat_id, "❌ Формат: `/размут <ID>` или ответь на сообщение + `/размут`")
 
+            elif text.startswith("/варны"):
+                args = text.split(maxsplit=1)
+                target_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if not target_id:
+                    target_id = user_id
+                reply = cmd_warns(chat_id, user_id, target_id)
+
+            elif text.startswith("/варн"):
+                args_rest = text[len("/варн"):].strip()
+                target_id, reason = None, ""
+                if args_rest:
+                    parts = args_rest.split(maxsplit=1)
+                    if parts[0].isdigit():
+                        target_id = parts[0]
+                        reason = parts[1].strip() if len(parts) > 1 else ""
+                    else:
+                        reason = args_rest
+                if not target_id:
+                    target_id = _reply_target_id(chat_id, message)
+                if not target_id:
+                    reply = "❌ Формат: `/варн <ID> [причина]` или ответь на сообщение + `/варн [причина]`"
+                else:
+                    reply = cmd_warn(chat_id, user_id, target_id, reason)
+
+            elif text.startswith("/снять_варн"):
+                args = text.split(maxsplit=1)
+                target_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if not target_id:
+                    reply = "❌ Формат: `/снять_варн <ID>` или ответь на сообщение + `/снять_варн`"
+                else:
+                    reply = cmd_unwarn(chat_id, user_id, target_id)
+
+            elif text.startswith("/удалить"):
+                reply_mid = _get_reply_mid(message)
+                if not reply_mid:
+                    reply = "❌ Ответь на сообщение, которое нужно удалить: `/удалить`"
+                else:
+                    res = cmd_delete_message(chat_id, user_id, reply_mid)
+                    if isinstance(res, dict):
+                        ok = fast_delete_now(chat_id, res["mid"])
+                        api_send(chat_id, res["text"] if ok
+                                 else "⚠️ Не удалось удалить сообщение (нужны права администратора чата).")
+                    else:
+                        api_send(chat_id, res)
+                    reply = None
+
+            elif text.startswith("/закрепить"):
+                reply_mid = _get_reply_mid(message)
+                if not reply_mid:
+                    reply = "❌ Ответь на сообщение, которое нужно закрепить: `/закрепить`"
+                else:
+                    res = cmd_pin(chat_id, user_id, reply_mid)
+                    if isinstance(res, dict):
+                        ok, status = api_pin_message(chat_id, res["mid"])
+                        if ok:
+                            api_send(chat_id, res["text"])
+                        elif status == 403:
+                            api_send(chat_id, "⚠️ Не удалось закрепить: бот должен быть администратором чата "
+                                              "с правом «Закреплённые сообщения».")
+                        elif status == 404:
+                            api_send(chat_id, "⚠️ Сообщение не найдено — возможно, оно уже удалено.")
+                        else:
+                            api_send(chat_id, "⚠️ Не удалось закрепить сообщение.")
+                    else:
+                        api_send(chat_id, res)
+                    reply = None
+
+            elif text.startswith("/открепить"):
+                err = cmd_unpin(chat_id, user_id)
+                if err:
+                    api_send(chat_id, err)
+                else:
+                    ok, status = api_unpin_message(chat_id)
+                    if ok:
+                        api_send(chat_id, "📌 Сообщение откреплено.")
+                    elif status == 403:
+                        api_send(chat_id, "⚠️ Не удалось открепить: бот должен быть администратором чата "
+                                          "с правом «Закреплённые сообщения».")
+                    else:
+                        api_send(chat_id, "⚠️ Не удалось открепить сообщение.")
+                reply = None
+
+            elif text.startswith("/очистить"):
+                args = text[len("/очистить"):].strip().split()
+                reply_target = _reply_target_id(chat_id, message)
+                target_id, limit = None, None
+                if reply_target:
+                    target_id = reply_target
+                    if args and args[0].isdigit():
+                        limit = int(args[0])
+                elif args:
+                    target_id = args[0]
+                    if len(args) > 1 and args[1].isdigit():
+                        limit = int(args[1])
+                if not target_id:
+                    reply = "❌ Формат: `/очистить <ID> [N]` или ответь на сообщение + `/очистить [N]`"
+                else:
+                    res = cmd_clean_user(chat_id, user_id, target_id, limit)
+                    if isinstance(res, dict):
+                        api_send(chat_id, res["text"])
+                        threading.Thread(target=clean_user_messages,
+                                         args=(chat_id, res["target_id"], res["limit"], res["announce"]),
+                                         daemon=True).start()
+                    else:
+                        api_send(chat_id, res)
+                    reply = None
+
+            elif text.startswith("/стопслова"):
+                reply = cmd_stopwords_list(chat_id, user_id)
+
+            elif text.startswith("/стопслово"):
+                word = text[len("/стопслово"):].strip()
+                reply = cmd_stopword_add(chat_id, user_id, word)
+                _stopwords_cache.pop(str(chat_id), None)
+
+            elif text.startswith("/разстопслово"):
+                word = text[len("/разстопслово"):].strip()
+                reply = cmd_stopword_remove(chat_id, user_id, word)
+                _stopwords_cache.pop(str(chat_id), None)
+
+            elif text.startswith("/журнал"):
+                args = text.split(maxsplit=1)
+                reply = cmd_journal(chat_id, user_id, args[1].strip() if len(args) > 1 else None)
+
+            elif text.startswith("/титул"):
+                reply = cmd_set_title(chat_id, user_id, text[len("/титул"):].strip())
+
             elif text.startswith("/передать_владельца"):
                 args = text.split(maxsplit=1)
                 new_owner_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
@@ -564,26 +829,19 @@ def _process_update(data):
                     set_bot_owner(chat_id, user_id)
                     api_send(chat_id, "✅ Теперь ты владелец!")
             elif text.startswith("/выдать"):
-                if not is_bot_owner(user_id, chat_id):
-                    api_send(chat_id, "❌ Только владелец!")
+                args_text = text[len("/выдать"):].strip()
+                reply_target = _reply_target_id(chat_id, message)
+                target_id, amount_str = None, None
+                if reply_target:
+                    target_id, amount_str = reply_target, args_text
                 else:
-                    try:
-                        parts = text.split(maxsplit=2)
-                        if len(parts) >= 3:
-                            target_id = parts[1].strip()
-                            amount = int(parts[2])
-                        elif len(parts) == 2:
-                            target_id = _reply_target_id(chat_id, message)
-                            amount = int(parts[1])
-                            if not target_id:
-                                raise ValueError
-                        else:
-                            raise ValueError
-                        add_balance(chat_id, target_id, amount)
-                        target = get_user(chat_id, target_id)
-                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** получил **{amount}** монет")
-                    except:
-                        api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`")
+                    parts = args_text.split(maxsplit=1)
+                    if len(parts) == 2:
+                        target_id, amount_str = parts[0].strip(), parts[1].strip()
+                if not target_id or not amount_str:
+                    api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`")
+                else:
+                    api_send(chat_id, cmd_give_coins(chat_id, user_id, target_id, amount_str))
             elif text.startswith("/забрать"):
                 if not is_bot_owner(user_id, chat_id):
                     api_send(chat_id, "❌ Только владелец!")
@@ -606,31 +864,37 @@ def _process_update(data):
                     except:
                         api_send(chat_id, "❌ Формат: `/забрать <ID> <сумма>` или ответь на сообщение + `/забрать <сумма>`")
             elif text.startswith("/назначить"):
-                if not is_bot_owner(user_id, chat_id):
-                    api_send(chat_id, "❌ Только владелец!")
+                if not (is_bot_owner(user_id, chat_id) or has_perm(chat_id, user_id, "assign_roles")):
+                    api_send(chat_id, "❌ Нет прав!")
                 else:
-                    args_text = text[len("/назначить"):].strip()
-                    valid_ranks = [r["name"] for r in RANKS]
-                    target_id, rank_name = None, None
-                    if args_text in valid_ranks:
-                        # ответ на сообщение + /назначить <роль>
-                        target_id, rank_name = _reply_target_id(chat_id, message), args_text
+                    err = mod_check(chat_id, user_id, "assign_roles")
+                    if err:
+                        api_send(chat_id, err)
+                        reply = None
                     else:
-                        parts = args_text.split(maxsplit=1)
-                        if len(parts) == 2:
-                            target_id, rank_name = parts[0].strip(), parts[1].strip()
-                    if not target_id:
-                        api_send(chat_id,
-                                 "❌ Формат: `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>`")
-                    elif rank_name in valid_ranks:
-                        set_rank(chat_id, target_id, rank_name)
-                        target = get_user(chat_id, target_id)
-                        api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
-                    else:
-                        api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
+                        args_text = text[len("/назначить"):].strip()
+                        valid_ranks = [r["name"] for r in RANKS]
+                        target_id, rank_name = None, None
+                        if args_text in valid_ranks:
+                            # ответ на сообщение + /назначить <роль>
+                            target_id, rank_name = _reply_target_id(chat_id, message), args_text
+                        else:
+                            parts = args_text.split(maxsplit=1)
+                            if len(parts) == 2:
+                                target_id, rank_name = parts[0].strip(), parts[1].strip()
+                        if not target_id:
+                            api_send(chat_id,
+                                     "❌ Формат: `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>`")
+                        elif rank_name in valid_ranks:
+                            set_rank(chat_id, target_id, rank_name)
+                            log_mod_action(chat_id, user_id, "assign_rank", target_id, rank_name)
+                            target = get_user(chat_id, target_id)
+                            api_send(chat_id, f"✅ **{target.get('username') or target_id}** → **{rank_name}**")
+                        else:
+                            api_send(chat_id, f"❌ Доступные: {', '.join(valid_ranks)}")
             elif text.startswith("/статистика"):
-                if not is_bot_owner(user_id, chat_id):
-                    api_send(chat_id, "❌ Только владелец!")
+                if not has_perm(chat_id, user_id, "stats"):
+                    api_send(chat_id, "❌ Нет прав!")
                 else:
                     stats = cmd_statistics(chat_id, user_id)
                     if isinstance(stats, dict):
@@ -724,6 +988,129 @@ def _process_update(data):
 
             elif text.startswith("/инфо"):
                 reply = {"text": HOURLY_PROMO, "buttons": hourly_promo_buttons()}
+
+            # ===== 🛡 Редактирование чата (ранги 13–14) =====
+            elif text.startswith("/название"):
+                err = mod_check(chat_id, user_id, "edit_chat_title")
+                title = text[len("/название"):].strip()
+                if err:
+                    api_send(chat_id, err)
+                elif not title or len(title) > 200:
+                    api_send(chat_id, "❌ Формат: `/название <текст>` (1–200 символов)")
+                else:
+                    ok, status = api_patch_chat(chat_id, {"title": title})
+                    if ok:
+                        log_mod_action(chat_id, user_id, "chat_title", None, title[:80])
+                        api_send(chat_id, f"✏️ Название чата изменено: **{title}**")
+                    elif status == 403:
+                        api_send(chat_id, _CHAT_ADMIN_403)
+                    else:
+                        api_send(chat_id, "⚠️ Не удалось изменить название чата.")
+                reply = None
+
+            elif text.startswith("/описание"):
+                err = mod_check(chat_id, user_id, "edit_chat_desc")
+                desc = text[len("/описание"):].strip()
+                if err:
+                    api_send(chat_id, err)
+                elif not desc:
+                    api_send(chat_id, "❌ Формат: `/описание <текст>` (`/описание сбросить` — очистить)")
+                else:
+                    clearing = desc.lower() in ("сбросить", "очистить")
+                    if not clearing and len(desc) > 16000:
+                        api_send(chat_id, "❌ Описание — до 16000 символов")
+                    else:
+                        ok, status = api_patch_chat(chat_id, {"description": "" if clearing else desc})
+                        if ok:
+                            log_mod_action(chat_id, user_id, "chat_desc", None,
+                                           "" if clearing else desc[:80])
+                            api_send(chat_id, "✏️ Описание чата очищено." if clearing
+                                     else "✏️ Описание чата обновлено.")
+                        elif status == 403:
+                            api_send(chat_id, _CHAT_ADMIN_403)
+                        else:
+                            api_send(chat_id, "⚠️ Не удалось изменить описание чата.")
+                reply = None
+
+            elif text.startswith("/аватар"):
+                err = mod_check(chat_id, user_id, "edit_chat_icon")
+                url = text[len("/аватар"):].strip()
+                if err:
+                    api_send(chat_id, err)
+                elif not (url.startswith("http://") or url.startswith("https://")):
+                    api_send(chat_id, "❌ Формат: `/аватар <ссылка http(s)://…>`")
+                else:
+                    ok, status = api_patch_chat(chat_id, {"icon": {"url": url}})
+                    if ok:
+                        log_mod_action(chat_id, user_id, "chat_icon", None, url[:80])
+                        api_send(chat_id, "🖼 Аватар чата обновлён.")
+                    elif status == 403:
+                        api_send(chat_id, _CHAT_ADMIN_403)
+                    else:
+                        api_send(chat_id, "⚠️ Не удалось изменить аватар чата.")
+                reply = None
+
+            elif text.startswith("/объявление"):
+                err = mod_check(chat_id, user_id, "announce")
+                ann = text[len("/объявление"):].strip()
+                if err:
+                    api_send(chat_id, err)
+                elif not ann:
+                    api_send(chat_id, "❌ Формат: `/объявление <текст>`")
+                elif len(ann) > 4000:
+                    api_send(chat_id, "❌ Слишком длинное объявление (до 4000 символов)")
+                else:
+                    sent = api_send(chat_id, ann)
+                    mid = _extract_mid(sent)
+                    pinned = False
+                    if mid:
+                        pinned, _ = api_pin_message(chat_id, mid)
+                    log_mod_action(chat_id, user_id, "announce", None, ann[:80])
+                    api_send(chat_id, "📢 Объявление опубликовано и закреплено." if pinned
+                             else "📢 Объявление опубликовано (закрепить не удалось — проверь права бота).")
+                reply = None
+
+            elif text.startswith("/админ"):
+                err = mod_check(chat_id, user_id, "chat_admins")
+                args = text.split(maxsplit=1)
+                target_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if err:
+                    api_send(chat_id, err)
+                elif not target_id:
+                    api_send(chat_id, "❌ Формат: `/админ <ID>` или ответь на сообщение + `/админ`")
+                else:
+                    ok, status = api_add_chat_admin(chat_id, target_id)
+                    target = get_user(chat_id, target_id)
+                    name = get_user_name(target) if target else f"ID:{target_id}"
+                    if ok:
+                        log_mod_action(chat_id, user_id, "chat_admin_add", target_id)
+                        api_send(chat_id, f"👑 **{name}** назначен администратором MAX в чате.")
+                    elif status == 403:
+                        api_send(chat_id, _CHAT_ADMIN_403_ADMIN)
+                    else:
+                        api_send(chat_id, "⚠️ Не удалось назначить администратора.")
+                reply = None
+
+            elif text.startswith("/снять_админа"):
+                err = mod_check(chat_id, user_id, "chat_admins")
+                args = text.split(maxsplit=1)
+                target_id = args[1].strip() if len(args) > 1 else _reply_target_id(chat_id, message)
+                if err:
+                    api_send(chat_id, err)
+                elif not target_id:
+                    api_send(chat_id, "❌ Формат: `/снять_админа <ID>` или ответь на сообщение + `/снять_админа`")
+                else:
+                    ok, status = api_remove_chat_admin(chat_id, target_id)
+                    target = get_user(chat_id, target_id)
+                    name = get_user_name(target) if target else f"ID:{target_id}"
+                    if ok:
+                        log_mod_action(chat_id, user_id, "chat_admin_remove", target_id)
+                        api_send(chat_id, f"✅ **{name}** снят с администраторов MAX в чате.")
+                    elif status == 403:
+                        api_send(chat_id, _CHAT_ADMIN_403_ADMIN)
+                    else:
+                        api_send(chat_id, "⚠️ Не удалось снять администратора.")
+                reply = None
 
             # ===== 🎲 Развлечения =====
             elif text.startswith("/слоты"):

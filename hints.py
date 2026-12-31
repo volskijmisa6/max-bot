@@ -55,11 +55,14 @@ def start_hint_loop(chat_id, api_send, interval_hours=None):
 
 
 CHANNEL_URL = "https://max.ru/channel_novogod32"
+OFFICIAL_CHAT_URL = "https://max.ru/join/TvtjntiEstZGYU6GVqBubmH-OxsCFgp6LpN8k7wyeY4"
 
 HOURLY_PROMO = """📢 **Подпишись на канал проекта!**
 
 Новости, анонсы и подарки: жми «📢 Подписаться на канал» ниже.
 🎁 **1000 монет каждый день** автоматически за подписку — подробнее в `/канал`.
+
+💬 **Официальный чат бота:** жми «💬 Официальный чат» ниже.
 
 🤝 **Добавляй участников в чат!**
 За каждого приглашённого — **+500 монет** и продвижение по карьерной лестнице.
@@ -68,28 +71,35 @@ HOURLY_PROMO = """📢 **Подпишись на канал проекта!**
 
 
 def hourly_promo_buttons():
-    """Кнопка сообщения /инфо и регулярной рассылки — только ссылка на канал."""
+    """Кнопки сообщения /инфо и регулярной рассылки — канал и официальный чат."""
     return [
         [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
+        [{"type": "link", "text": "💬 Официальный чат", "url": OFFICIAL_CHAT_URL}],
     ]
 
 
-def start_hourly_promo(chat_id, api_send, interval_hours=None):
-    """Фоновый поток: реклама канала и приглашений 1–2 раза в день, не ночью.
+def start_hourly_promo(chat_id, api_send, interval_hours=None, interval_minutes=None):
+    """Фоновый поток: реклама канала и приглашений раз в N минут, не ночью.
     Тот же текст по-прежнему можно вызвать вручную командой /инфо."""
-    if interval_hours is None:
-        interval_hours = PROMO.get("interval_hours", 12)
+    if interval_minutes is not None:
+        interval_sec = interval_minutes * 60
+    elif interval_hours is not None:
+        interval_sec = interval_hours * 3600
+    elif PROMO.get("interval_minutes"):
+        interval_sec = PROMO["interval_minutes"] * 60
+    else:
+        interval_sec = PROMO.get("interval_hours", 12) * 3600
 
     def run():
         while True:
-            time.sleep(interval_hours * 3600)
+            time.sleep(interval_sec)
             try:
                 hour = datetime.now().hour
-                if hour >= PROMO.get("night_start", 22) or hour < PROMO.get("night_end", 8):
+                if hour >= PROMO.get("night_start", 0) or hour < PROMO.get("night_end", 7):
                     continue
                 api_send(chat_id, HOURLY_PROMO, buttons=hourly_promo_buttons())
             except Exception as e:
                 logger.error(f"[PROMO] Ошибка: {e}")
 
     threading.Thread(target=run, daemon=True, name="promo-loop").start()
-    logger.info(f"[PROMO] Рассылка о канале: каждые {interval_hours} ч, с паузой ночью")
+    logger.info(f"[PROMO] Рассылка о канале: каждые {interval_sec // 60} мин, с паузой ночью")
