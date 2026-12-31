@@ -15,7 +15,7 @@ _MOD_PERMS = ["warn", "delete_msg"]
 _ADMIN_PERMS = _MOD_PERMS + ["ban", "unwarn"]
 _MAIN_ADMIN_PERMS = _ADMIN_PERMS + ["clean_messages", "stopwords", "journal"]
 _ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["pin_msg", "draw_lottery", "stats"]
-_IMMORTAL_PERMS = _ULTRA_PERMS + ["give_coins", "title_creator",
+_IMMORTAL_PERMS = _ULTRA_PERMS + ["title_creator",
                                   "edit_chat_title", "edit_chat_desc", "edit_chat_icon"]
 _GOD_PERMS = _IMMORTAL_PERMS + ["announce", "chat_admins", "assign_roles"]
 
@@ -27,7 +27,6 @@ MODERATION = {
     "daily_limits": {9: 20, 10: 40, 11: 80, 12: 150, 13: 300},  # БОГ (14) — без лимита
     "warn_automute": 3,        # столько активных варнов → автомул
     "warn_automute_hours": 1,
-    "give_daily_limit": 5000,  # сколько монет можно выдать в день (give_coins)
     "clean_default": 50,       # /очистить без числа — последние N сообщений
     "clean_max": 100,
     "journal_default": 10,
@@ -48,7 +47,7 @@ RANKS = [
     {"id": 9,  "name": "Модератор",            "icon": "👮", "min_invites": 30,  "daily_coins": 250, "perms": ["color_purple", "frame_star", "mute_1h"] + _MOD_PERMS, "work_multiplier": 3.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
     {"id": 10, "name": "Администратор",        "icon": "🏛️", "min_invites": 45,  "daily_coins": 300, "perms": ["color_gold", "frame_fire", "mute_1h", "mute_6h"] + _ADMIN_PERMS, "work_multiplier": 3.5, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
     {"id": 11, "name": "Главный администратор","icon": "🏰", "min_invites": 60,  "daily_coins": 400, "perms": ["color_rainbow", "frame_fire", "mute_1h", "mute_6h", "mute_24h"] + _MAIN_ADMIN_PERMS, "work_multiplier": 4.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
-    {"id": 12, "name": "Ультра администратор", "icon": "⚡", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "give_coins", "mute_1h", "mute_6h", "mute_24h", "mute_72h"] + _ULTRA_PERMS, "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
+    {"id": 12, "name": "Ультра администратор", "icon": "⚡", "min_invites": 80,  "daily_coins": 500, "perms": ["color_rainbow", "title_creator", "mute_1h", "mute_6h", "mute_24h", "mute_72h"] + _ULTRA_PERMS, "work_multiplier": 5.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
     {"id": 13, "name": "Бессмертный",          "icon": "👻", "min_invites": 100, "daily_coins": 750, "perms": ["color_rainbow", "frame_gold", "title_legend", "mute_1h", "mute_6h", "mute_24h", "mute_72h", "mute_7d"] + _IMMORTAL_PERMS, "work_multiplier": 6.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
     {"id": 14, "name": "БОГ",                  "icon": "👑", "min_invites": 150, "daily_coins": 1000,"perms": ["color_rainbow", "frame_gold", "title_god", "mute_1h", "mute_6h", "mute_24h", "mute_72h", "mute_7d", "mute_30d"] + _GOD_PERMS, "work_multiplier": 8.0, "unlocked_jobs": ["kurier", "tutor", "programmer", "streamer", "business"]},
 ]

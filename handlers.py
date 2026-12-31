@@ -964,10 +964,6 @@ def cmd_help(chat_id, user_id):
         text += """
 • `/титул <текст>` — поставить свой титул (`/титул сбросить` — убрать)"""
 
-    if has_perm(chat_id, user_id, "give_coins"):
-        text += """
-• `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>` — выдать монеты (до 5000 в день)"""
-
     if has_perm(chat_id, user_id, "draw_lottery"):
         text += """
 • `/розыгрыш` — запустить лотерею вручную"""
@@ -1001,6 +997,7 @@ def cmd_help(chat_id, user_id):
 ━━━━━━━━━━━━━━━━━━
 👑 **Владелец:**
 • `/передать_владельца <ID>` или ответь на сообщение + `/передать_владельца` — передать права владельца
+• `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` или ответь на сообщение + `/забрать <сумма>` — забрать монеты
 • Владельцу доступны все права модерации (см. выше)"""
 
@@ -1232,10 +1229,10 @@ def cmd_journal(chat_id, user_id, n_str=None):
     return text
 
 
-def cmd_give_coins(chat_id, moderator_id, target_id, amount_str):
-    """Выдача монет по праву give_coins. Возвращает текст ответа (без отправки)."""
-    err = mod_check(chat_id, moderator_id, "give_coins")
-    if err: return err
+def cmd_give_coins(chat_id, user_id, target_id, amount_str):
+    """Выдача монет — только владельцу бота. Возвращает текст ответа (без отправки)."""
+    if not is_bot_owner(user_id, chat_id):
+        return "❌ Только владелец!"
     try:
         amount = int(amount_str)
     except Exception:
@@ -1244,13 +1241,8 @@ def cmd_give_coins(chat_id, moderator_id, target_id, amount_str):
         return "❌ Сумма должна быть больше 0"
     if not get_user(chat_id, target_id):
         return "❌ Пользователь не найден"
-    if not is_bot_owner(moderator_id, chat_id):
-        spent_today = sum_mod_amount_today(chat_id, moderator_id, "give_coins")
-        limit = MODERATION["give_daily_limit"]
-        if spent_today + amount > limit:
-            return f"❌ Дневной лимит выдачи: {limit} монет (уже выдано {spent_today})"
     add_balance(chat_id, target_id, amount)
-    log_mod_action(chat_id, moderator_id, "give_coins", target_id, "", amount)
+    log_mod_action(chat_id, user_id, "give_coins", target_id, "", amount)
     target = get_user(chat_id, target_id)
     return f"✅ **{get_user_name(target)}** получил **{amount}** монет"
 

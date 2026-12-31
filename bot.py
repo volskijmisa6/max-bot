@@ -829,19 +829,22 @@ def _process_update(data):
                     set_bot_owner(chat_id, user_id)
                     api_send(chat_id, "✅ Теперь ты владелец!")
             elif text.startswith("/выдать"):
-                args_text = text[len("/выдать"):].strip()
-                reply_target = _reply_target_id(chat_id, message)
-                target_id, amount_str = None, None
-                if reply_target:
-                    target_id, amount_str = reply_target, args_text
+                if not is_bot_owner(user_id, chat_id):
+                    api_send(chat_id, "❌ Только владелец!")
                 else:
-                    parts = args_text.split(maxsplit=1)
-                    if len(parts) == 2:
-                        target_id, amount_str = parts[0].strip(), parts[1].strip()
-                if not target_id or not amount_str:
-                    api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`")
-                else:
-                    api_send(chat_id, cmd_give_coins(chat_id, user_id, target_id, amount_str))
+                    args_text = text[len("/выдать"):].strip()
+                    reply_target = _reply_target_id(chat_id, message)
+                    target_id, amount_str = None, None
+                    if reply_target:
+                        target_id, amount_str = reply_target, args_text
+                    else:
+                        parts = args_text.split(maxsplit=1)
+                        if len(parts) == 2:
+                            target_id, amount_str = parts[0].strip(), parts[1].strip()
+                    if not target_id or not amount_str:
+                        api_send(chat_id, "❌ Формат: `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>`")
+                    else:
+                        api_send(chat_id, cmd_give_coins(chat_id, user_id, target_id, amount_str))
             elif text.startswith("/забрать"):
                 if not is_bot_owner(user_id, chat_id):
                     api_send(chat_id, "❌ Только владелец!")
