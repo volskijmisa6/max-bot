@@ -29,8 +29,9 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       buy_pet,
                       get_user_message_ids, clear_user_recent_messages, reset_spam_strikes,
                       grant_daily_channel_bonus, grant_daily_rank_bonus, get_message_author, touch_last_seen,
+                      get_channel_chats_for_draw, draw_channel_weekly, channel_week_key,
                       has_perm, log_mod_action, find_stopword, get_stopwords)
-from config import RANKS, ANTISPAM, GAMES
+from config import RANKS, ANTISPAM, GAMES, CHANNEL_PROMO
 from antispam import antispam
 import games
 from hints import start_hint_loop, maybe_send_promo, HOURLY_PROMO, hourly_promo_buttons
@@ -73,7 +74,45 @@ def _api_session():
     return sess
 
 
+# === 🛡 КАНАЛЫ: бот никогда не пишет в канал ===
+# id каналов узнаём из событий (user_added/user_removed с is_channel, сообщения с chat_type=channel)
+_CHANNEL_IDS = set()
+_chat_type_cache = {}  # chat_id -> "chat" | "channel" | "dialog"
+
+
+def _remember_channel(chat_id):
+    if chat_id is not None and str(chat_id):
+        _CHANNEL_IDS.add(str(chat_id))
+        _chat_type_cache[str(chat_id)] = "channel"
+
+
+def _is_channel_chat(chat_id):
+    """True, если chat_id — канал (бот не должен туда писать)."""
+    if chat_id is None:
+        return False
+    key = str(chat_id)
+    if key in _CHANNEL_IDS:
+        return True
+    cached = _chat_type_cache.get(key)
+    if cached is not None:
+        return cached == "channel"
+    try:
+        status, body = _api_request("GET", f"/chats/{key}", timeout=5)
+        ctype = body.get("type") if status == 200 and isinstance(body, dict) else None
+    except Exception:
+        ctype = None
+    if ctype:
+        _chat_type_cache[key] = ctype
+        if ctype == "channel":
+            _CHANNEL_IDS.add(key)
+        return ctype == "channel"
+    return False
+
+
 def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_to_mid=None):
+    if chat_id is not None and _is_channel_chat(chat_id):
+        logger.info(f"[API] Блокирую отправку в канал {chat_id}: бот не пишет в каналы")
+        return None
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
     if callback_id:
         api_url = "https://platform-api2.max.ru/answers"
@@ -110,6 +149,8 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
 
 def api_delete(chat_id, message_id, timeout=3):
     if not message_id: return False
+    if chat_id is not None and _is_channel_chat(chat_id):
+        return False
     api_url = "https://platform-api2.max.ru/messages"
     params = {"message_id": str(message_id)}
     headers = {"Authorization": MAX_API_TOKEN, "Content-Type": "application/json"}
@@ -497,13 +538,29 @@ _CHAT_ADMIN_403_ADMIN = ("⚠️ Не удалось выполнить: бот 
 def _process_update(data):
     """Обработка события в фоне — вебхук к этому моменту уже ответил MAX 200 OK."""
     try:
+        update_type = data.get("update_type")
+
+        # 🛡 Каналы: запоминаем id канала и НИКОГДА не обрабатываем сообщения/нажатия из канала
+        # (бот не пишет в канал — только события подписки user_added/user_removed с is_channel).
+        recipient_ev = ((data.get("message") or {}).get("recipient") or {})
+        event_chat_id = recipient_ev.get("chat_id") or data.get("chat_id")
+        event_chat_type = recipient_ev.get("chat_type")
+        if event_chat_id:
+            if event_chat_type:
+                _chat_type_cache[str(event_chat_id)] = event_chat_type
+            if data.get("is_channel") or event_chat_type == "channel":
+                _remember_channel(event_chat_id)
+        is_channel_event = bool(data.get("is_channel")) or event_chat_type == "channel"
+        if is_channel_event and update_type in ("message_created", "message_callback", "bot_started"):
+            logger.info(f"[CHANNEL] Игнорирую событие из канала {event_chat_id} ({update_type}) — бот в канал не пишет")
+            return
+
         # 📢 /инфо: ленивая рассылка при активности бота (без фонового таймера и ночной паузы).
         # Пока бот спит (нет входящих событий), ничего не отправляется.
         try:
             maybe_send_promo(os.getenv("MAIN_CHAT_ID", "-81561236299954"), api_send)
         except Exception as e:
             logger.error(f"[PROMO] Ошибка рассылки: {e}")
-        update_type = data.get("update_type")
         reply = None
 
         if update_type == "message_callback":
@@ -1191,18 +1248,70 @@ def _process_update(data):
 
 
 def daily_bonuses_loop(interval_seconds=60):
-    """Фоновый поток: раз в минуту начисляет ежедневные бонусы — подписчикам канала (CHANNEL_BONUS)
-    и бонус ранга (daily_coins из RANKS), кому ещё не выдано за сегодня."""
+    """Фоновый поток: раз в минуту начисляет ежедневные бонусы — подписчикам канала (CHANNEL_BONUS,
+    растёт со стажем подписки) и бонус ранга (daily_coins из RANKS), кому ещё не выдано за сегодня."""
     while True:
         try:
-            granted = grant_daily_channel_bonus(CHANNEL_BONUS)
+            granted = grant_daily_channel_bonus(
+                CHANNEL_BONUS,
+                weekly_growth=CHANNEL_PROMO.get("weekly_growth", 100),
+                max_growth_weeks=CHANNEL_PROMO.get("max_growth_weeks", 10),
+            )
             if granted:
-                logger.info(f"[CHANNEL] Ежедневный бонус +{CHANNEL_BONUS} начислен подписчикам: {granted}")
+                logger.info(f"[CHANNEL] Ежедневный бонус +{CHANNEL_BONUS} (+рост со стажем) начислен подписчикам: {granted}")
             rank_granted = grant_daily_rank_bonus()
             if rank_granted:
                 logger.info(f"[RANK] Ежедневный бонус ранга начислен: {rank_granted}")
         except Exception as e:
             logger.error(f"[BONUS] Ошибка автоначисления: {e}")
+        time.sleep(interval_seconds)
+
+
+def _channel_draw_pass(now=None):
+    """Один проход еженедельного розыгрыша среди подписчиков канала.
+    Проводит розыгрыш в каждом чате, где есть подписчики и в этом чате за неделю ещё не проводили.
+    Возвращает число проведённых розыгрышей. Вызывается из channel_draw_loop (и из тестов)."""
+    now = now or datetime.now()
+    weekday = CHANNEL_PROMO.get("weekly_draw_weekday", 6)
+    draw_hour = CHANNEL_PROMO.get("weekly_draw_hour", 20)
+    prize = CHANNEL_PROMO.get("weekly_draw_prize", 5000)
+    due = (now.weekday() > weekday) or (now.weekday() == weekday and now.hour >= draw_hour)
+    if not due:
+        return 0
+    done = 0
+    week_key = channel_week_key(now)
+    for chat_id in get_channel_chats_for_draw(week_key):
+        try:
+            res = draw_channel_weekly(chat_id, week_key, prize)
+            if not res:
+                continue
+            winner_id, won_prize = res
+            winner = get_user(chat_id, winner_id)
+            name = (winner or {}).get("username") or f"ID:{winner_id}"
+            text = (f"🎉 **Еженедельный розыгрыш среди подписчиков канала!**\n\n"
+                    f"🏆 Победитель: **{name}** — **+{won_prize} монет**!\n\n"
+                    f"Хочешь участвовать? Подпишись на канал — кнопка ниже.")
+            api_send(chat_id, text, buttons=[[
+                {"type": "link", "text": "📢 Подписаться на канал",
+                 "url": "https://max.ru/channel_novogod32"}
+            ]])
+            logger.info(f"[CHANNEL DRAW] {chat_id} {week_key}: победитель {winner_id}, +{won_prize}")
+            done += 1
+        except Exception as e:
+            logger.error(f"[CHANNEL DRAW] Ошибка в чате {chat_id}: {e}")
+    return done
+
+
+def channel_draw_loop(interval_seconds=60):
+    """Фоновый поток: еженедельный розыгрыш среди подписчиков канала (по проходу не чаще раза в 10 минут)."""
+    retry_after = 0
+    while True:
+        try:
+            if time.time() >= retry_after:
+                _channel_draw_pass()
+                retry_after = time.time() + 600
+        except Exception as e:
+            logger.error(f"[CHANNEL DRAW] Ошибка: {e}")
         time.sleep(interval_seconds)
 
 
@@ -1240,6 +1349,12 @@ try:
     threading.Thread(target=daily_bonuses_loop, daemon=True, name="daily-bonuses").start()
 except Exception as e:
     logger.error(f"[BONUS] Не удалось запустить автоначисление: {e}")
+
+# Еженедельный розыгрыш среди подписчиков канала (фоновый поток)
+try:
+    threading.Thread(target=channel_draw_loop, daemon=True, name="channel-draw").start()
+except Exception as e:
+    logger.error(f"[CHANNEL DRAW] Не удалось запустить розыгрыш: {e}")
 
 # Авто-викторина по расписанию (GAMES['quiz_hours']) (фоновый поток)
 try:

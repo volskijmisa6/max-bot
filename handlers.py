@@ -9,6 +9,7 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       get_user_boosts, add_boost, has_active_boost,
                       is_bot_owner, set_bot_owner,
                       reset_spam_strikes, subscribe_channel, unsubscribe_channel,
+                      grant_channel_welcome_bonus, get_channel_subscribers_count, get_user_channel_info,
                       claim_channel_bonus_pending, claim_rank_bonus_pending,
                       log_mod_action, add_warn, get_active_warns, count_active_warns, remove_active_warn,
                       clear_active_warns, add_stopword, remove_stopword, get_stopwords,
@@ -17,7 +18,7 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       get_active_secret_word, start_secret_word, claim_secret_word)
 from config import (RANKS, ECONOMY, JOBS, PETS, PET_LEVELS, CASINO,
                     ACHIEVEMENTS, BOOSTS, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
-                    AWAY_REPORT, GOLDEN_HOUR, MODERATION, SECRET_WORD, LUCKY_DROP)
+                    AWAY_REPORT, GOLDEN_HOUR, MODERATION, SECRET_WORD, LUCKY_DROP, CHANNEL_PROMO)
 from datetime import datetime, timedelta
 import logging
 import random
@@ -29,7 +30,26 @@ from antispam import antispam
 logger = logging.getLogger(__name__)
 
 CHANNEL_URL = "https://max.ru/channel_novogod32"
-CHANNEL_BONUS = 1000         # ежедневно автоматически подписанным (без разового бонуса)
+CHANNEL_BONUS = 1000         # базовый ежедневный бонус подписчикам (растёт со стажем)
+CHANNEL_WELCOME_BONUS = CHANNEL_PROMO.get("welcome_bonus", 2000)  # разово сразу за подписку
+
+
+def _channel_daily_bonus(subscribed_days):
+    """Ежедневный бонус канала с учётом стажа подписки (+100 за каждую полную неделю)."""
+    weeks = int((subscribed_days or 0) // 7)
+    growth = CHANNEL_PROMO.get("weekly_growth", 100) * min(weeks, CHANNEL_PROMO.get("max_growth_weeks", 10))
+    return CHANNEL_BONUS + growth
+
+
+def _channel_subscribe_button():
+    """Кнопка-ссылка «Подписаться на канал» (одно нажатие)."""
+    return [{"type": "link", "text": f"📢 Подписаться — +{CHANNEL_WELCOME_BONUS} сразу",
+             "url": CHANNEL_URL}]
+
+
+def _channel_promo_line():
+    return (f"📢 **Подпишись на канал** — +{CHANNEL_WELCOME_BONUS} монет сразу "
+            f"и +{CHANNEL_BONUS} каждый день (бонус растёт со стажем)!")
 
 
 # ⬇️ УНИВЕРСАЛЬНАЯ ФУНКЦИЯ: добавляет кнопку "Назад" к любому тексту
@@ -232,7 +252,16 @@ def cmd_start(chat_id, user_id, username):
         text += (f"\n\n➕ **Добавляй участников в чат!** За каждого приглашённого — "
                  f"**+{ECONOMY['invite_coins']} монет** и продвижение по карьерной лестнице.")
 
-    buttons = [
+    ch_subscribed = bool(user.get("channel_subscribed"))
+    if ch_subscribed:
+        text += f"\n\n✅ Канал: подписка активна — **+{CHANNEL_BONUS}** каждый день начисляется."
+    else:
+        text += f"\n\n{_channel_promo_line()}"
+
+    buttons = []
+    if not ch_subscribed:
+        buttons.append(_channel_subscribe_button())
+    buttons += [
         [{"type": "callback", "text": "🏅 Мой ранг", "payload": "my_rank"}],
         [{"type": "callback", "text": "💼 Работа", "payload": "work_menu"}],
         [{"type": "callback", "text": "📜 Квесты", "payload": "quests"}],
@@ -278,7 +307,16 @@ def cmd_profile(chat_id, user_id):
     else:
         text += "\n\n👑 Максимальный ранг достигнут!"
 
-    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+    ch = get_user_channel_info(chat_id, user_id)
+    buttons = []
+    if ch["subscribed"]:
+        text += (f"\n\n📢 Канал: подписка активна ({ch['days']} дн.), "
+                 f"всего получено **+{ch['earned']}** монет")
+    else:
+        text += f"\n\n{_channel_promo_line()}"
+        buttons.append(_channel_subscribe_button())
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    return {"text": text, "buttons": buttons}
 
 
 def cmd_rank_shop(chat_id, user_id):
@@ -831,8 +869,9 @@ def cmd_help(chat_id, user_id):
 💰 **Заработок монет:**
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
 • 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): x{GOLDEN_HOUR['multiplier']} монеты за сообщения
-• 🔑 Кодовое слово: бот иногда пишет в чат слово — успей написать его первым и получи **+{SECRET_WORD['reward']}** монет!
+• 🔑 Кодовое слово: бот иногда пишет в чат слово — успей написать его первым и получи **+{SECRET_WORD['reward']}** монет! Подписчикам канала — ×{CHANNEL_PROMO.get('secret_word_bonus_mult', 2)} бонус!
 • 💸 Счастливая монетка: иногда падает бонусом за сообщение
+• 📢 Канал: **+{CHANNEL_WELCOME_BONUS} монет сразу** за подписку и **+{CHANNEL_BONUS} каждый день** (бонус растёт со стажем), плюс еженедельный розыгрыш **{CHANNEL_PROMO.get('weekly_draw_prize', 5000)}** монет среди подписчиков
 • {invite_line}
 • 💼 Работа: от 30 до 250 монет
 • 📜 Квесты: 50-400 монет (×множитель ранга)
@@ -855,7 +894,7 @@ def cmd_help(chat_id, user_id):
 • `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
 • `/рулетка` — Казино рулетка (кнопки, выбери ставку)
 • `/кости` — Казино кости (кнопки, ставка + угадай число)
-• `/канал` — Подписка на канал: +1000 монет каждый день автоматически
+• `/канал` — Подписка на канал: +{CHANNEL_WELCOME_BONUS} монет сразу и +{CHANNEL_BONUS} каждый день (бонус растёт со стажем)
 • `/инфо` — Возможности бота, приглашения и канал
 • `/купить_питомца <тип> <имя>` — Купить питомца
 
@@ -1329,41 +1368,67 @@ def cmd_channel_bonus(chat_id, user_id):
         return with_back("❌ Пользователь не найден")
     first_time = subscribe_channel(chat_id, user_id)
     if first_time:
-        return with_back(
-            f"✅ **Подписка засчитана!**\n\n"
-            f"💰 **+{CHANNEL_BONUS} монет каждый день** будут начисляться автоматически, пока ты подписан.\n"
-            f"📢 Канал: {CHANNEL_URL}")
+        bonus = CHANNEL_WELCOME_BONUS
+        granted = grant_channel_welcome_bonus(chat_id, user_id, bonus)
+        text = "✅ **Подписка засчитана!**\n\n"
+        if granted:
+            text += f"🎁 Тебе начислено **+{bonus} монет сразу**!\n"
+        text += (f"💰 Дальше **+{CHANNEL_BONUS} монет каждый день** автоматически, пока ты подписан "
+                 f"(бонус растёт со стажем).\n📢 Канал: {CHANNEL_URL}")
+        return with_back(text)
+    info = get_user_channel_info(chat_id, user_id)
     return with_back(
         f"✅ Ты уже подписан на канал!\n"
-        f"💰 **+{CHANNEL_BONUS} монет каждый день** приходят автоматически.\n"
+        f"💰 Ежедневный бонус: **+{_channel_daily_bonus(info['days'])}** монет/день.\n"
         f"📢 Канал: {CHANNEL_URL}")
 
 
 def on_channel_subscribe(chat_id, user_id):
-    """Событие вступления в канал: отметить подписку. Возвращает текст анонса или None."""
+    """Событие вступления в канал: отметить подписку, начислить приветственный бонус,
+    вернуть текст анонса или None."""
     user = get_user(chat_id, user_id)
     if not user:
         ensure_user(chat_id, user_id)
         user = get_user(chat_id, user_id)
     first_time = subscribe_channel(chat_id, user_id)
     if first_time and user:
-        return (f"🎉 **{get_user_name(user)}** подписался на канал! "
-                f"💰 Теперь ему начисляют **+{CHANNEL_BONUS} монет каждый день**.")
+        bonus = CHANNEL_WELCOME_BONUS
+        granted = grant_channel_welcome_bonus(chat_id, user_id, bonus)
+        text = f"🎉 **{get_user_name(user)}** подписался на канал!"
+        if granted:
+            text += f" 💰 **+{bonus} монет сразу**"
+        text += f" и **+{CHANNEL_BONUS} каждый день**."
+        return text
     return None
 
 
 def on_channel_unsubscribe(chat_id, user_id):
-    """Событие выхода из канала: снять подписку (автоначисление 1000 остановится)."""
+    """Событие выхода из канала: снять подписку (ежедневный бонус перестанет начисляться)."""
     unsubscribe_channel(chat_id, user_id)
 
 
 def cmd_channel(chat_id, user_id):
-    text = (f"📢 **Канал проекта**\n\n"
-            f"Подпишись на канал:\n🔗 {CHANNEL_URL}\n\n"
-            f"💰 **+{CHANNEL_BONUS} монет каждый день** — автоматически, пока ты подписан.")
-    buttons = [
-        [{"type": "link", "text": "📢 Подписаться на канал", "url": CHANNEL_URL}],
-    ]
+    info = get_user_channel_info(chat_id, user_id)
+    subs_count = get_channel_subscribers_count(chat_id)
+    if info["subscribed"]:
+        text = (f"📢 **Канал проекта**\n\n"
+                f"✅ Ты подписан уже **{info['days']} дн.**\n"
+                f"💰 Бонус канала: **+{info['earned']}** монет за всё время\n"
+                f"📈 Сейчас ежедневно: **+{_channel_daily_bonus(info['days'])}** монет/день "
+                f"(растёт со стажем подписки)\n\n"
+                f"🔗 {CHANNEL_URL}")
+        buttons = [[{"type": "link", "text": "📢 Открыть канал", "url": CHANNEL_URL}]]
+    else:
+        prize = CHANNEL_PROMO.get("weekly_draw_prize", 5000)
+        text = (f"📢 **Канал проекта**\n\n"
+                f"Подпишись в один клик — и получи:\n"
+                f"🎁 **+{CHANNEL_WELCOME_BONUS} монет сразу** за подписку\n"
+                f"💰 **+{CHANNEL_BONUS} монет каждый день** (бонус растёт со стажем)\n"
+                f"🔑 Двойную награду за кодовые слова\n"
+                f"🎉 Участие в еженедельном розыгрыше **{prize}** монет\n\n"
+                f"👥 Уже подписано участников чата: **{subs_count}**\n\n"
+                f"🔗 {CHANNEL_URL}")
+        buttons = [_channel_subscribe_button()]
     return {"text": text, "buttons": buttons}
 
 
@@ -1787,12 +1852,21 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
             res = claim_secret_word(chat_id, user_id)
             _invalidate_secret_word_cache(chat_id)
             if res:
+                reward = res["reward"]
+                sub_mult = CHANNEL_PROMO.get("secret_word_bonus_mult", 2)
+                sub_bonus = 0
+                if user.get("channel_subscribed") and sub_mult > 1:
+                    sub_bonus = int(reward * (sub_mult - 1))
+                    if sub_bonus > 0:
+                        add_balance(chat_id, user_id, sub_bonus)
+                        reward += sub_bonus
+                bonus_note = (f" (×{sub_mult} — бонус подписчика канала!)" if sub_bonus else "")
                 remaining = max(0, res["max_winners"] - res["winners"])
                 tail = (f" Осталось призовых мест: **{remaining}**." if remaining
                         else " Это было последнее призовое место!")
                 api_send_func(chat_id,
                               f"🔑 **{get_user_name(user)}** нашёл кодовое слово «{res['word']}» "
-                              f"и получает **+{res['reward']}** монет!{tail}")
+                              f"и получает **+{reward}** монет!{bonus_note}{tail}")
                 update_quest_progress(chat_id, user_id, "secret1", 1)
                 new_sw_achs = check_achievements(chat_id, user_id)
                 if new_sw_achs:
@@ -1810,10 +1884,14 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
                 start_secret_word(chat_id, word, SECRET_WORD["reward"],
                                   SECRET_WORD["max_winners"], SECRET_WORD["ttl_minutes"])
                 _invalidate_secret_word_cache(chat_id)
+                sub_mult = CHANNEL_PROMO.get("secret_word_bonus_mult", 2)
+                sub_line = (f" Подписчики канала получают ×{sub_mult} — "
+                            f"**+{int(SECRET_WORD['reward'] * sub_mult)}** монет!"
+                            if sub_mult > 1 else "")
                 api_send_func(chat_id,
                               f"🔑 **Кодовое слово!** Напиши в чат «**{word}**» и получи "
                               f"**+{SECRET_WORD['reward']}** монет! Успеют первые "
-                              f"{SECRET_WORD['max_winners']}. ⏳ {SECRET_WORD['ttl_minutes']} мин.")
+                              f"{SECRET_WORD['max_winners']}. ⏳ {SECRET_WORD['ttl_minutes']} мин.{sub_line}")
 
     # 💸 Счастливая монетка: случайный бонус за сообщение, за которое начислены монеты
     if LUCKY_DROP.get("enabled") and coins_earned > 0 and api_send_func:
@@ -1871,8 +1949,16 @@ def on_message(chat_id, user_id, text, username=None, message_id=None, api_send_
         parts.append(
             f"🎉 **{get_user_name(user)}**, ты повышен до {new_rank['icon']} **{new_rank['name']}**!\n"
             f"🎁 Бонус: **+{new_rank['daily_coins']}** монет/день")
+    # 📢 Для неподписанных на канал — короткий призыв с кнопкой к любому блоку уведомлений
+    notify_buttons = None
+    if parts and not user.get("channel_subscribed"):
+        parts.append(_channel_promo_line())
+        notify_buttons = [_channel_subscribe_button()]
     if parts and api_send_func:
-        api_send_func(chat_id, "\n\n".join(parts))
+        if notify_buttons:
+            api_send_func(chat_id, "\n\n".join(parts), buttons=notify_buttons)
+        else:
+            api_send_func(chat_id, "\n\n".join(parts))
 
     return None
 

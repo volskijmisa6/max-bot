@@ -112,6 +112,15 @@ def init_db():
                     UNIQUE (word_id, user_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS channel_draws (
+                    chat_id TEXT NOT NULL,
+                    week_key TEXT NOT NULL,
+                    winner_id TEXT,
+                    prize INTEGER DEFAULT 0,
+                    drawn_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (chat_id, week_key)
+                );
+
                 CREATE TABLE IF NOT EXISTS spam_strikes (
                     chat_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
@@ -166,6 +175,9 @@ def init_db():
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS week_start DATE")
             # Титул (линейка привилегий): title_creator / title_legend / title_god
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS title TEXT")
+            # Продвижение канала: дата подписки (для стажа и роста бонуса) и всего получено за канал
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_subscribed_at TIMESTAMP")
+            cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_total_earned INTEGER DEFAULT 0")
             # Прокачка питомцев: уровень и опыт
             cur.execute("ALTER TABLE pets ADD COLUMN IF NOT EXISTS level INTEGER DEFAULT 1")
             cur.execute("ALTER TABLE pets ADD COLUMN IF NOT EXISTS xp INTEGER DEFAULT 0")
@@ -242,10 +254,11 @@ def spend(chat_id, user_id, amount):
 
 
 def subscribe_channel(chat_id, user_id):
-    """Отметить подписку на канал. Возвращает True, если подписка отмечена впервые."""
+    """Отметить подписку на канал. Возвращает True, если подписка отмечена впервые.
+    При подписке/переподписке фиксируется дата подписки (стаж для роста бонуса)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET channel_subscribed = TRUE
+            cur.execute("""UPDATE users SET channel_subscribed = TRUE, channel_subscribed_at = NOW()
                 WHERE chat_id=%s AND user_id=%s
                   AND (channel_subscribed IS NULL OR channel_subscribed = FALSE)""",
                         (str(chat_id), str(user_id)))
@@ -253,26 +266,117 @@ def subscribe_channel(chat_id, user_id):
 
 
 def unsubscribe_channel(chat_id, user_id):
-    """Снять отметку подписки на канал (ежедневные 1000 перестанут начисляться)."""
+    """Снять отметку подписки на канал (ежедневный бонус перестанет начисляться)."""
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("UPDATE users SET channel_subscribed = FALSE WHERE chat_id=%s AND user_id=%s",
                         (str(chat_id), str(user_id)))
 
 
-def grant_daily_channel_bonus(amount=1000):
+def grant_channel_welcome_bonus(chat_id, user_id, amount):
+    """Разовый приветственный бонус за подписку (один раз за всё время)."""
+    if not amount or amount <= 0:
+        return False
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE users SET balance = balance + %s, channel_first_bonus = TRUE
+                WHERE chat_id=%s AND user_id=%s
+                  AND (channel_first_bonus IS NULL OR channel_first_bonus = FALSE)
+                RETURNING user_id""", (amount, str(chat_id), str(user_id)))
+            return cur.fetchone() is not None
+
+
+def grant_daily_channel_bonus(amount=1000, weekly_growth=0, max_growth_weeks=0):
     """Автоматически начисляет ежедневный бонус всем подписанным на канал (не чаще раза в день).
-    Сумма копится в channel_bonus_pending — чтобы игрок увидел отчёт «Пока тебя не было».
+    Бонус растёт со стажем: amount + weekly_growth за каждую полную неделю подписки
+    (не более max_growth_weeks недель).
+    Сумма копится в channel_bonus_pending — для отчёта «Пока тебя не было»,
+    и в channel_total_earned — сколько всего получено за канал.
     Возвращает число пользователей, которым начислено."""
     today = datetime.now().date().isoformat()
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("""UPDATE users SET balance = balance + %s, channel_bonus_date = %s,
-                channel_bonus_pending = COALESCE(channel_bonus_pending, 0) + %s
-                WHERE channel_subscribed = TRUE
-                  AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)""",
-                        (amount, today, amount, today))
+            cur.execute("""WITH calc AS (
+                    SELECT chat_id, user_id,
+                           %s + %s * LEAST(%s, GREATEST(0,
+                               FLOOR(EXTRACT(EPOCH FROM (NOW() - COALESCE(channel_subscribed_at, NOW()))) / 604800)::int
+                           )) AS bonus
+                    FROM users
+                    WHERE channel_subscribed = TRUE
+                      AND (channel_bonus_date IS NULL OR channel_bonus_date::text <> %s)
+                )
+                UPDATE users u
+                SET balance = u.balance + c.bonus,
+                    channel_bonus_date = %s,
+                    channel_bonus_pending = COALESCE(u.channel_bonus_pending, 0) + c.bonus,
+                    channel_total_earned = COALESCE(u.channel_total_earned, 0) + c.bonus
+                FROM calc c
+                WHERE u.chat_id = c.chat_id AND u.user_id = c.user_id""",
+                        (amount, weekly_growth, max_growth_weeks, today, today))
             return cur.rowcount
+
+
+def get_channel_subscribers_count(chat_id):
+    """Сколько участников чата подписаны на канал (социальное доказательство)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS c FROM users WHERE chat_id=%s AND channel_subscribed = TRUE",
+                        (str(chat_id),))
+            return cur.fetchone()["c"] or 0
+
+
+def get_user_channel_info(chat_id, user_id):
+    """Статус подписки пользователя: subscribed, days, earned, welcome_given."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT channel_subscribed, channel_subscribed_at, channel_first_bonus,
+                       COALESCE(channel_total_earned, 0) AS earned
+                       FROM users WHERE chat_id=%s AND user_id=%s""", (str(chat_id), str(user_id)))
+            row = cur.fetchone() or {}
+    subscribed = bool(row.get("channel_subscribed"))
+    since = parse_datetime(row.get("channel_subscribed_at"))
+    days = max(0, (datetime.now() - since).days) if (subscribed and since) else 0
+    return {"subscribed": subscribed, "days": days,
+            "earned": int(row.get("earned") or 0),
+            "welcome_given": bool(row.get("channel_first_bonus"))}
+
+
+def channel_week_key(dt=None):
+    """Ключ недели для еженедельного розыгрыша среди подписчиков (ISO-год и номер недели)."""
+    dt = dt or datetime.now()
+    iso = dt.isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def get_channel_chats_for_draw(week_key):
+    """Чаты, где есть подписчики канала и розыгрыш этой недели ещё не проводился."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT DISTINCT u.chat_id FROM users u
+                WHERE u.channel_subscribed = TRUE
+                  AND NOT EXISTS (SELECT 1 FROM channel_draws d
+                                  WHERE d.chat_id = u.chat_id AND d.week_key = %s)""", (week_key,))
+            return [row["chat_id"] for row in cur.fetchall()]
+
+
+def draw_channel_weekly(chat_id, week_key, prize):
+    """Еженедельный розыгрыш среди подписчиков канала в чате.
+    Возвращает (winner_id, prize) или None (нет подписчиков / уже проведён)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT user_id FROM users
+                WHERE chat_id=%s AND channel_subscribed = TRUE""", (str(chat_id),))
+            subs = [row["user_id"] for row in cur.fetchall()]
+            if not subs:
+                return None
+            winner = random.choice(subs)
+            cur.execute("""INSERT INTO channel_draws (chat_id, week_key, winner_id, prize)
+                VALUES (%s, %s, %s, %s) ON CONFLICT (chat_id, week_key) DO NOTHING RETURNING id""",
+                        (str(chat_id), week_key, winner, int(prize)))
+            if not cur.fetchone():
+                return None
+    add_balance(chat_id, winner, prize)
+    return winner, prize
 
 
 def touch_last_seen(chat_id, user_id):

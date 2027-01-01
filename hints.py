@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime
 
-from config import INVITE_HINTS, ECONOMY, PROMO
+from config import INVITE_HINTS, ECONOMY, PROMO, CHANNEL_PROMO
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +57,11 @@ def start_hint_loop(chat_id, api_send, interval_hours=None):
 CHANNEL_URL = "https://max.ru/channel_novogod32"
 OFFICIAL_CHAT_URL = "https://max.ru/join/TvtjntiEstZGYU6GVqBubmH-OxsCFgp6LpN8k7wyeY4"
 
-HOURLY_PROMO = """📢 **Подпишись на канал проекта!**
+HOURLY_PROMO = f"""📢 **Подпишись на канал проекта!**
 
 Новости, анонсы и подарки: жми «📢 Подписаться на канал» ниже.
-🎁 **1000 монет каждый день** автоматически за подписку — подробнее в `/канал`.
+🎁 **+{CHANNEL_PROMO.get('welcome_bonus', 2000)} монет сразу** за подписку и **+{CHANNEL_PROMO.get('daily_bonus', 1000)} каждый день** (бонус растёт со стажем) — подробнее в `/канал`.
+🔑 Подписчикам — двойная награда за кодовые слова и еженедельный розыгрыш **{CHANNEL_PROMO.get('weekly_draw_prize', 5000)}** монет!
 
 💬 **Официальный чат бота:** жми «💬 Официальный чат» ниже.
 
