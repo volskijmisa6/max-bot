@@ -855,18 +855,92 @@ def cmd_achievements(chat_id, user_id):
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
 
 
+# ===== 📖 Помощь: меню тем с кнопками =====
+# Каждая тема — отдельный экран (payload «help_<тема>»), чтобы текст не упирался
+# в лимит MAX (4000 символов) и игрок видел только то, что ему нужно.
+HELP_MOD_PERMS = ("warn", "ban", "clean_messages", "pin_msg", "title_creator",
+                  "stats", "edit_chat_title", "announce", "chat_admins", "assign_roles")
+
+
+def _help_nav_buttons():
+    """Кнопки навигации экрана темы: назад к списку тем и в главное меню."""
+    return [
+        [{"type": "callback", "text": "◀️ К темам", "payload": "help"}],
+        [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}],
+    ]
+
+
 def cmd_help(chat_id, user_id):
-    user = get_user(chat_id, user_id)
-    rank_data = get_rank_data(user["rank"])
+    """Главное меню помощи: темы кнопками (тексты тем — cmd_help_topic)."""
+    buttons = [
+        [{"type": "callback", "text": "💰 Заработок", "payload": "help_earn"}],
+        [{"type": "callback", "text": "🎮 Команды", "payload": "help_commands"}],
+        [{"type": "callback", "text": "🎲 Развлечения и казино", "payload": "help_games"}],
+        [{"type": "callback", "text": "🤗 РП и семья", "payload": "help_rp"}],
+    ]
+    if any(has_perm(chat_id, user_id, p) for p in HELP_MOD_PERMS):
+        buttons.append([{"type": "callback", "text": "🛡 Модерация", "payload": "help_mod"}])
+    if is_bot_owner(user_id, chat_id):
+        buttons.append([{"type": "callback", "text": "👑 Владелец", "payload": "help_owner"}])
+    buttons.append([{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}])
+    text = ("📖 **Помощь**\n\n"
+            "Выбери тему — покажу команды и подсказки:")
+    return {"text": text, "buttons": buttons}
 
-    rank_bonus = ECONOMY.get('invite_royalty_per_rank', 0) * rank_data['id']
-    invite_line = f"🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет"
-    if rank_bonus:
-        invite_line += f" + **+{rank_bonus}** бонус за ранг ({rank_data['icon']} {rank_data['name']})"
 
-    text = f"""📖 **Помощь**
+def _help_mod_text(chat_id, user_id):
+    """Текст темы «Модерация» — только блоки, доступные по правам игрока."""
+    blocks = []
+    if has_perm(chat_id, user_id, "warn"):
+        blocks.append("""👮 **Модератор:**
+• Ответ + `/мут` или `/мут <ID> <часы>` — мут (максимум по рангу)
+• Ответ + `/размут` или `/размут <ID>` — снять мут
+• Ответ + `/варн [причина]` или `/варн <ID> [причина]` — предупреждение (3 варна → мут на час)
+• `/варны <ID>` или ответ + `/варны` — история предупреждений
+• Ответ + `/удалить` — удалить сообщение""")
+    if has_perm(chat_id, user_id, "ban"):
+        blocks.append("""• Ответ + `/бан` — удалить из чата с запретом возврата
+• Ответ + `/разбан` или `/разбан <ID>` — сбросить страйки и получить подсказку (сам разбан — в настройках чата MAX)
+• `/снять_варн <ID>` или ответ + `/снять_варн` — снять предупреждение""")
+    if has_perm(chat_id, user_id, "clean_messages"):
+        blocks.append("""• `/очистить <ID> [N]` или ответ + `/очистить [N]` — удалить N сообщений (до 50)
+• `/стопслово <слово>` (`слово*` — по началу) • `/разстопслово <слово>` • `/стопслова`
+• `/журнал [N]` — последние действия модерации""")
+    if has_perm(chat_id, user_id, "pin_msg"):
+        blocks.append("""• Ответ + `/закрепить` — закрепить сообщение • `/открепить` — открепить""")
+    if has_perm(chat_id, user_id, "title_creator"):
+        blocks.append("""• `/титул <текст>` — свой титул (`/титул сбросить` — убрать)""")
+    if has_perm(chat_id, user_id, "stats"):
+        blocks.append("""• `/статистика` — статистика чата""")
+    if has_perm(chat_id, user_id, "edit_chat_title"):
+        blocks.append("""• `/название <текст>` • `/описание <текст>` (`/описание сбросить` — очистить) • `/аватар <url>` — изменить чат""")
+    if has_perm(chat_id, user_id, "announce"):
+        blocks.append("""• `/объявление <текст>` — объявление от имени бота с закреплением""")
+    if has_perm(chat_id, user_id, "chat_admins"):
+        blocks.append("""• `/админ <ID>` или ответ + `/админ` — назначить администратора MAX
+• `/снять_админа <ID>` или ответ + `/снять_админа` — снять администратора MAX""")
+    if has_perm(chat_id, user_id, "assign_roles"):
+        blocks.append("""• `/назначить <ID> <роль>` или ответ + `/назначить <роль>` — назначить роль""")
+    if not blocks:
+        return None
+    return "🛡 **Модерация**\n\n" + "\n".join(blocks) + """
 
-💰 **Заработок:**
+🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки новичков удаляются
+автоматически; со 2-го нарушения мут (10 мин → 1 ч → 6 ч → 24 ч),
+за злостный спам — удаление из чата."""
+
+
+def cmd_help_topic(chat_id, user_id, topic):
+    """Экран темы помощи. topic — payload кнопки меню (help_earn, help_commands, ...)."""
+    if topic == "help_earn":
+        user = get_user(chat_id, user_id)
+        rank_data = get_rank_data(user["rank"])
+        rank_bonus = ECONOMY.get('invite_royalty_per_rank', 0) * rank_data['id']
+        invite_line = f"🤝 Приглашения: **+{ECONOMY['invite_coins']}** монет"
+        if rank_bonus:
+            invite_line += f" + **+{rank_bonus}** бонус за ранг ({rank_data['icon']} {rank_data['name']})"
+        text = f"""💰 **Заработок монет**
+
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
 • 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): ×{GOLDEN_HOUR['multiplier']} за сообщения
 • 🔑 Кодовое слово: напиши его первым и получи **+{SECRET_WORD['reward']}** монет (подписчикам канала ×{CHANNEL_PROMO.get('secret_word_bonus_mult', 2)})
@@ -874,97 +948,61 @@ def cmd_help(chat_id, user_id):
 • 📢 Канал: **+{CHANNEL_WELCOME_BONUS}** сразу и **+{CHANNEL_BONUS}/день** (растёт со стажем) + розыгрыш **{CHANNEL_PROMO.get('weekly_draw_prize', 5000)}** монет
 • {invite_line}
 • 💼 Работа: 30–250 • 📜 Квесты: 50–400 (×ранг)
-• 🎰 Казино • 🐾 Питомцы • 🏅 Бонус ранга • 🔥 Серия входов • ⚡ Бусты • 🏆 Магазин рангов
+• 🎰 Казино • 🐾 Питомцы • 🏅 Бонус ранга • 🔥 Серия входов • ⚡ Бусты • 🏆 Магазин рангов"""
+    elif topic == "help_commands":
+        text = """🎮 **Команды**
 
-🎮 **Команды:**
-• `/старт` — меню • `/профиль` — профиль • `/работа` — заработок
-• `/квесты` • `/топ` • `/топ недели` • `/достижения`
+• `/старт` — главное меню
+• `/профиль` — профиль и брак
+• `/работа` — заработок
+• `/квесты` — ежедневные задания
+• `/топ` • `/топ недели` — рейтинги
+• `/достижения` — твои ачивки
 • `/подарок <ID> <сумма>` — подарить (или ответ + `/подарок <сумма>`)
 • `/кто <ник>` — найти игрока (или ответ + `/кто`)
-• `/казино` — Рулетка, Кости, Слоты, КНБ (кнопки, выбери ставку)
-• `/рулетка`, `/кости`, `/слоты`, `/кнб` — те же игры командой
 • `/канал` — подписка • `/инфо` — о боте
 • `/купить_питомца <тип> <имя>` — питомец
+• `/питомцы` • `/бусты` • `/магазин_рангов` • `/казино`"""
+    elif topic == "help_games":
+        text = """🎲 **Развлечения и казино**
 
-🤗 **РП-команды** (ответь на сообщение или укажи ID):
-• `/обнять`, `/поцеловать`, `/погладить`, `/пощекотать`, `/дать_пять`, `/подружиться`
-• `/ударить`, `/пнуть`, `/укусить`, `/кинуть_снежок`
+🎰 **Казино** (`/казино` или кнопка «Казино» в `/старт`):
+• `/рулетка` — множители x2/x3/x5
+• `/кости` — угадай число 1–6 (x6)
+• `/слоты` — x4–x25
+• `/кнб` — камень-ножницы-бумага (x2)
+
+🎲 **Другие игры:**
+• `/дуэль <ставка>` — дуэль 1 на 1
+• `/викторина` — вопрос с вариантами
+• `/угадай` — число 1–100
+• `/предсказание` — предсказание дня"""
+    elif topic == "help_rp":
+        text = """🤗 **РП и семья**
+
+**РП-команды** (ответь на сообщение или укажи ID):
+• добрые: `/обнять`, `/поцеловать`, `/погладить`, `/пощекотать`, `/дать_пять`, `/подружиться`
+• задиристые: `/ударить`, `/пнуть`, `/укусить`, `/кинуть_снежок`
 
 💍 **Семья:**
 • `/брак` — твой брак; `/брак <ID>` или ответ + `/брак` — предложение
-• `/развод` — развестись
+• `/развод` — развестись"""
+    elif topic == "help_mod":
+        text = _help_mod_text(chat_id, user_id)
+        if text is None:
+            return with_back("❌ Нет прав")
+    elif topic == "help_owner":
+        if not is_bot_owner(user_id, chat_id):
+            return with_back("❌ Нет прав")
+        text = """👑 **Владелец:**
 
-🎲 **Развлечения:**
-• `/дуэль <ставка>` — дуэль 1 на 1
-• `/викторина` — вопрос с вариантами • `/угадай` — число 1–100
-• `/предсказание` — предсказание дня
-
-🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки новичков удаляются;
-со 2-го нарушения мут (10 мин → 1 ч → 6 ч → 24 ч), за злостный спам — удаление."""
-
-    if has_perm(chat_id, user_id, "warn"):
-        text += """
-
-┈┈┈┈┈┈┈┈┈┈
-👮 **Модератор:**
-• Ответ + `/мут` или `/мут <ID> <часы>` — мут (максимум по рангу)
-• Ответ + `/размут` или `/размут <ID>` — снять мут
-• Ответ + `/варн [причина]` или `/варн <ID> [причина]` — предупреждение (3 варна → мут на час)
-• `/варны <ID>` или ответ + `/варны` — история предупреждений
-• Ответ + `/удалить` — удалить сообщение"""
-
-    if has_perm(chat_id, user_id, "ban"):
-        text += """
-• Ответ + `/бан` — удалить из чата с запретом возврата
-• Ответ + `/разбан` или `/разбан <ID>` — сбросить страйки и получить подсказку (сам разбан — в настройках чата MAX)
-• `/снять_варн <ID>` или ответ + `/снять_варн` — снять предупреждение"""
-
-    if has_perm(chat_id, user_id, "clean_messages"):
-        text += """
-• `/очистить <ID> [N]` или ответ + `/очистить [N]` — удалить N сообщений (до 50)
-• `/стопслово <слово>` (`слово*` — по началу) • `/разстопслово <слово>` • `/стопслова`
-• `/журнал [N]` — последние действия модерации"""
-
-    if has_perm(chat_id, user_id, "pin_msg"):
-        text += """
-• Ответ + `/закрепить` — закрепить сообщение • `/открепить` — открепить"""
-
-    if has_perm(chat_id, user_id, "title_creator"):
-        text += """
-• `/титул <текст>` — свой титул (`/титул сбросить` — убрать)"""
-
-    if has_perm(chat_id, user_id, "stats"):
-        text += """
-• `/статистика` — статистика чата"""
-
-    if has_perm(chat_id, user_id, "edit_chat_title"):
-        text += """
-• `/название <текст>` • `/описание <текст>` (`/описание сбросить` — очистить) • `/аватар <url>` — изменить чат"""
-
-    if has_perm(chat_id, user_id, "announce"):
-        text += """
-• `/объявление <текст>` — объявление от имени бота с закреплением"""
-
-    if has_perm(chat_id, user_id, "chat_admins"):
-        text += """
-• `/админ <ID>` или ответ + `/админ` — назначить администратора MAX
-• `/снять_админа <ID>` или ответ + `/снять_админа` — снять администратора MAX"""
-
-    if has_perm(chat_id, user_id, "assign_roles"):
-        text += """
-• `/назначить <ID> <роль>` или ответ + `/назначить <роль>` — назначить роль"""
-
-    if is_bot_owner(user_id, chat_id):
-        text += """
-
-┈┈┈┈┈┈┈┈┈┈
-👑 **Владелец:**
 • `/передать_владельца <ID>` или ответ — передать права владельца
 • `/выдать <ID> <сумма>` или ответ + `/выдать <сумма>` — выдать монеты
 • `/забрать <ID> <сумма>` или ответ + `/забрать <сумма>` — забрать монеты
-• Владельцу доступны все права модерации (см. выше)"""
-
-    return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
+• Владельцу доступны все права модерации (тема «🛡 Модерация»)"""
+    else:
+        return with_back("❓ Неизвестная тема")
+    return {"text": text, "buttons": _help_nav_buttons()}
 
 
 def cmd_reply_mute(chat_id, moderator_id, reply_message_id):
@@ -2195,6 +2233,8 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data == "rank_shop": return cmd_rank_shop(chat_id, user_id)
     if callback_data == "profile": return cmd_profile(chat_id, user_id)
     if callback_data == "help": return cmd_help(chat_id, user_id)
+    if callback_data.startswith("help_"):
+        return cmd_help_topic(chat_id, user_id, callback_data)
     if callback_data == "quests": return cmd_quests(chat_id, user_id)
     if callback_data == "work_menu": return cmd_work_menu(chat_id, user_id)
     if callback_data == "casino_menu": return cmd_casino_menu(chat_id, user_id)
