@@ -202,11 +202,14 @@ _DB_IDLE_CHECK_AFTER = 60  # с — если соединение долго л�
 
 
 def _new_connection():
+    # ВАЖНО: Neon-пулер (PgBouncer) НЕ принимает стартовый параметр options
+    # ("unsupported startup parameter in options: statement_timeout") и сбрасывает
+    # сессионные SET между транзакциями, поэтому таймаут запроса ставим через
+    # SET LOCAL внутри каждой транзакции (см. get_conn).
     return psycopg2.connect(
         DATABASE_URL,
         cursor_factory=RealDictCursor,
         connect_timeout=_DB_CONNECT_TIMEOUT,
-        options=f"-c statement_timeout={_DB_STATEMENT_TIMEOUT_MS}",
     )
 
 
@@ -270,6 +273,14 @@ def get_conn():
     conn = _acquire_connection()
     broken = False
     try:
+        # Таймаут запроса: через пулер Neon работает только SET LOCAL (сбрасывается
+        # после COMMIT/ROLLBACK и не доходит до других клиентов). Ошибку игнорируем,
+        # чтобы не сломать обычный запрос.
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"SET LOCAL statement_timeout = {int(_DB_STATEMENT_TIMEOUT_MS)}")
+        except Exception:
+            pass
         yield conn
         conn.commit()
     except Exception:
