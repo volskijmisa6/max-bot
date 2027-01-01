@@ -359,23 +359,6 @@ def clean_user_messages(chat_id, target_id, limit, announce_text=None):
         api_send(chat_id, announce_text.format(deleted=deleted))
 
 
-def unban_user(chat_id, user_id, name=None, announce=None):
-    """Снимает бан: возвращает пользователя в чат. Запускается в фоновом потоке."""
-    ok = api_add_member(chat_id, user_id)
-    if ok:
-        try:
-            reset_spam_strikes(chat_id, user_id)
-        except Exception as e:
-            logger.error(f"[UNBAN] Ошибка сброса страйков: {e}")
-        if announce:
-            api_send(chat_id, announce)
-    else:
-        api_send(chat_id,
-                 f"⚠️ Не удалось вернуть **{name or user_id}** в чат автоматически. "
-                 f"Если он всё ещё заблокирован — разблокируй его вручную в настройках чата "
-                 f"(«Заблокированные участники»).")
-
-
 def kick_spammer(chat_id, user_id, name=None, announce=None):
     """Злостный спамер: удаляет все известные сообщения и удаляет из чата.
     Запускается в фоновом потоке: MAX разрешает не более 2 удалений сообщений/сек."""
@@ -1045,14 +1028,7 @@ def _process_update(data):
                         result = cmd_unban(chat_id, user_id, args[1].strip())
                     else:
                         result = "❌ Формат: `/разбан <ID>` (или ответь на сообщение)"
-                if isinstance(result, dict):
-                    threading.Thread(
-                        target=unban_user,
-                        args=(chat_id, result["target_id"], result["target_name"], result["text"]),
-                        daemon=True,
-                    ).start()
-                else:
-                    api_send(chat_id, result)
+                api_send(chat_id, result)
                 reply = None
 
             elif text.startswith("/дуэль"):

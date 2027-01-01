@@ -925,7 +925,7 @@ def cmd_help(chat_id, user_id):
     if has_perm(chat_id, user_id, "ban"):
         text += """
 • Ответь на сообщение + `/бан` — удалить из чата с запретом возврата
-• Ответь на сообщение + `/разбан` или `/разбан <ID>` — вернуть в чат (снять бан)
+• Ответь на сообщение + `/разбан` или `/разбан <ID>` — сбросить страйки и получить подсказку по разбану (сам разбан — в настройках чата MAX)
 • `/снять_варн <ID>` или ответь на сообщение + `/снять_варн` — снять предупреждение"""
 
     if has_perm(chat_id, user_id, "clean_messages"):
@@ -1306,17 +1306,23 @@ def cmd_ban(chat_id, moderator_id, target_id):
 
 
 def cmd_unban(chat_id, moderator_id, target_id):
+    """Разбан: MAX с 30.09.2026 удалил метод POST /chats/{chatId}/members
+    (добавление участника), поэтому API-вызова нет — сбрасываем страйки,
+    пишем в журнал и даём модератору подсказку про настройки чата MAX."""
     err = mod_check(chat_id, moderator_id, "ban")
     if err: return err
     target_user = get_user(chat_id, target_id)
     moderator = get_user(chat_id, moderator_id)
     name = get_user_name(target_user) if target_user else f"ID:{target_id}"
+    reset_spam_strikes(chat_id, target_id)
     log_mod_action(chat_id, moderator_id, "unban", target_id)
-    return {
-        "text": f"✅ **{name}** разбанен — снова может писать в чат.\n👮 Модератор: **{get_user_name(moderator)}**",
-        "target_id": str(target_id),
-        "target_name": name,
-    }
+    return (
+        f"⚠️ **{name}** — автоматически вернуть в чат нельзя: "
+        f"**снимите блокировку в настройках чата MAX** "
+        f"(профиль чата → «Заблокированные участники» → разблокировать).\n"
+        f"🧹 Страйки за спам сброшены, действие записано в журнал.\n"
+        f"👮 Модератор: **{get_user_name(moderator)}**"
+    )
 
 
 def cmd_reply_unban(chat_id, moderator_id, reply_message_id):
