@@ -6,7 +6,7 @@
   • повторы — одинаковые (после нормализации) сообщения несколько раз подряд;
   • спам-текст — «стены» из одинаковых символов/коротких повторов («аааааа», «ыыыыыы»);
   • стикерный спам — много стикеров подряд → мут сразу, без ожидания 2-го страйка;
-  • ссылки — от пользователей с низким рангом.
+  • ссылки — запрещены всем, кроме владельца бота и создателя чата.
 
 Смех («ахаха», «хахаха», «хихи», «лол», «ржу») не считается спамом.
 
@@ -20,10 +20,13 @@
 Для экономии трафика строка пользователя кэшируется в памяти на несколько
 секунд (user_cache_ttl_sec), а кэш сбрасывается при ручных /мут и /размут.
 """
+import json
 import os
 import re
+import ssl
 import threading
 import time
+import urllib.request
 from collections import Counter, deque
 from datetime import datetime, timedelta
 
@@ -110,6 +113,7 @@ class AntiSpam:
         self._user_cache = {}     # (chat_id, user_id) -> (user_row, ts)
         self._muted_until = {}    # (chat_id, user_id) -> (until_datetime, display_name) — быстрый путь без БД
         self._sticker_streak = {} # (chat_id, user_id) -> deque[ts] — стикеры подряд (сбрасывается не-стикером)
+        self._creator_cache = {}  # chat_id -> (creator_id, ts) — создатель чата (owner_id из MAX API)
         self.stats = {"deleted": 0, "muted": 0}
 
     # ---- кэши (меньше запросов к БД на каждое сообщение) ----
@@ -178,6 +182,39 @@ class AntiSpam:
         self._owner_cache[chat_id] = (owner, now)
         return owner
 
+    def _chat_creator_id(self, chat_id):
+        """ID создателя чата (owner_id из MAX API GET /chats/{chatId}), кэш 10 минут."""
+        key = str(chat_id)
+        now = time.time()
+        cached = self._creator_cache.get(key)
+        if cached and now - cached[1] < 600:
+            return cached[0]
+        creator = None
+        try:
+            token = os.getenv("MAX_API_TOKEN")
+            if token:
+                req = urllib.request.Request(
+                    f"https://platform-api2.max.ru/chats/{key}",
+                    headers={"Authorization": token},
+                )
+                ctx = ssl._create_unverified_context()
+                with urllib.request.urlopen(req, timeout=5, context=ctx) as resp:
+                    body = json.loads(resp.read().decode("utf-8", "replace"))
+                if isinstance(body, dict) and body.get("owner_id") is not None:
+                    creator = str(body["owner_id"])
+        except Exception:
+            creator = None
+        if creator:
+            self._creator_cache[key] = (creator, now)
+        return creator
+
+    def _links_allowed(self, chat_id, user_id):
+        """Ссылки в чат разрешены только владельцу бота и создателю чата."""
+        uid = str(user_id)
+        if str(self._owner_id(str(chat_id)) or "") == uid:
+            return True
+        return self._chat_creator_id(chat_id) == uid
+
     def _is_immune(self, chat_id, user_id, user):
         now = time.time()
         cached = self._immune_cache.get((chat_id, user_id))
@@ -229,8 +266,12 @@ class AntiSpam:
             self._muted_until[key] = (mute_until, name)
             return self._muted_result(chat_id, user_id, now, name)
 
-        # Иммунитет: владелец бота и модераторы (право mute_1h)
-        if self._is_immune(chat_id, user_id, user):
+        # Ссылки запрещены всем, кроме владельца бота и создателя чата.
+        # Проверяем ДО иммунитета, чтобы правило действовало и для модераторов.
+        link_violation = bool(text) and has_link(text) and not self._links_allowed(chat_id, user_id)
+
+        # Иммунитет: владелец бота и модераторы (право mute_1h), но ссылки им не прощаем
+        if self._is_immune(chat_id, user_id, user) and not link_violation:
             return None
 
         is_cmd = text.startswith("/")
@@ -262,6 +303,8 @@ class AntiSpam:
                 violation = "флуд"
             elif sticker_recent >= ANTISPAM.get("sticker_max", 5):
                 violation = "спам стикерами"
+            elif link_violation:
+                violation = "ссылка запрещена"
             elif not is_cmd and text:
                 norm = normalize_text(text)
                 if norm and 2 <= len(norm) <= 300 and not laugh:
@@ -273,10 +316,6 @@ class AntiSpam:
                         violation = "повтор сообщений"
                 if not violation and not laugh and is_repetitive(text):
                     violation = "спам-текст"
-                if not violation and has_link(text):
-                    rank_data = next((r for r in RANKS if r["name"] == (user.get("rank") or "")), RANKS[0])
-                    if rank_data.get("id", 0) < ANTISPAM.get("link_min_rank_id", 3):
-                        violation = "ссылка от новичка"
 
         if not violation:
             return None
