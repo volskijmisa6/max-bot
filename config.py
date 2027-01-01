@@ -12,9 +12,10 @@ AWAY_REPORT = {
 
 # Базовые наборы прав модерации (накапливаются по рангам 9–14)
 _MOD_PERMS = ["warn", "delete_msg"]
-_ADMIN_PERMS = _MOD_PERMS + ["ban", "unwarn"]
+_ADMIN_PERMS = _MOD_PERMS + ["unwarn"]
 _MAIN_ADMIN_PERMS = _ADMIN_PERMS + ["clean_messages", "stopwords", "journal"]
-_ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["pin_msg", "stats"]
+# Бан и разбан — только с ранга «Ультра администратор» (12) и выше.
+_ULTRA_PERMS = _MAIN_ADMIN_PERMS + ["ban", "pin_msg", "stats"]
 _IMMORTAL_PERMS = _ULTRA_PERMS + ["title_creator",
                                   "edit_chat_title", "edit_chat_desc", "edit_chat_icon"]
 _GOD_PERMS = _IMMORTAL_PERMS + ["announce", "chat_admins", "assign_roles"]
