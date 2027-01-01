@@ -15,6 +15,7 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
                       cmd_duel, cmd_channel,
                       cmd_rp, RP_COMMANDS,
+                      cmd_marriage, cmd_marriage_info, cmd_divorce,
                       cmd_gift, cmd_gift_reply, cmd_top, cmd_top_week, cmd_achievements,
                       cmd_transfer_owner,
                       cmd_quests, cmd_work_menu,
@@ -1067,6 +1068,23 @@ def _process_update(data):
                     reply = (f"❌ Формат: `/{rp_cmd} <ID>` или ответь на сообщение + `/{rp_cmd}`")
                 else:
                     reply = cmd_rp(chat_id, user_id, rp_cmd, str(target_id))
+
+            elif text.startswith("/брак"):
+                # 💍 /брак — инфо о своём браке; /брак <ID> или ответ + /брак — предложение
+                args = text.split(maxsplit=1)
+                arg = args[1].strip() if len(args) > 1 else ""
+                target_id = arg if arg.isdigit() else None
+                if not target_id and not arg:
+                    target_id = _reply_target_id(chat_id, message)
+                if target_id:
+                    reply = cmd_marriage(chat_id, user_id, str(target_id))
+                elif arg:
+                    reply = "❌ Формат: `/брак <ID>` или ответь на сообщение + `/брак`"
+                else:
+                    reply = cmd_marriage_info(chat_id, user_id)
+
+            elif text.startswith("/развод"):
+                reply = cmd_divorce(chat_id, user_id)
 
             elif text.startswith("/канал"):
                 reply = cmd_channel(chat_id, user_id)

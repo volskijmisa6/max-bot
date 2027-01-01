@@ -15,7 +15,8 @@ from database import (get_user, touch_user, ensure_user, add_balance, spend, set
                       clear_active_warns, add_stopword, remove_stopword, get_stopwords,
                       get_mod_journal, count_mod_actions_today,
                       set_user_title,
-                      get_active_secret_word, start_secret_word, claim_secret_word)
+                      get_active_secret_word, start_secret_word, claim_secret_word,
+                      get_spouse, create_marriage, delete_marriage)
 from config import (RANKS, ECONOMY, JOBS, PETS, PET_LEVELS, CASINO,
                     ACHIEVEMENTS, BOOSTS, ANTIFARM, RANK_SHOP, QUEST_REPLACE_PRICE, GAMES,
                     AWAY_REPORT, GOLDEN_HOUR, MODERATION, SECRET_WORD, LUCKY_DROP, CHANNEL_PROMO)
@@ -296,6 +297,14 @@ def cmd_profile(chat_id, user_id):
 
     if user.get("title"):
         text += f"\n🏷 Титул: **{user['title']}**"
+
+    spouse_row = get_spouse(chat_id, user_id)
+    if spouse_row:
+        sp_user = get_user(chat_id, spouse_row["spouse_id"])
+        sp_name = get_user_name(sp_user) if sp_user else f"ID:{spouse_row['spouse_id']}"
+        married_at = parse_datetime(spouse_row.get("married_at"))
+        when = f" (с {married_at.strftime('%d.%m.%Y')})" if married_at else ""
+        text += f"\n💍 Брак: **{sp_name}**{when}"
 
     if user.get("mute_until") and parse_datetime(user["mute_until"]) > datetime.now():
         until = parse_datetime(user["mute_until"])
@@ -857,88 +866,72 @@ def cmd_help(chat_id, user_id):
 
     text = f"""📖 **Помощь**
 
-💰 **Заработок монет:**
+💰 **Заработок:**
 • 💬 Сообщения: **+{ECONOMY['message_coins']}** монета (лимит {ANTIFARM['daily_message_limit']}/день)
-• 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): x{GOLDEN_HOUR['multiplier']} монеты за сообщения
-• 🔑 Кодовое слово: бот иногда пишет в чат слово — успей написать его первым и получи **+{SECRET_WORD['reward']}** монет! Подписчикам канала — ×{CHANNEL_PROMO.get('secret_word_bonus_mult', 2)} бонус!
-• 💸 Счастливая монетка: иногда падает бонусом за сообщение
-• 📢 Канал: **+{CHANNEL_WELCOME_BONUS} монет сразу** за подписку и **+{CHANNEL_BONUS} каждый день** (бонус растёт со стажем), плюс еженедельный розыгрыш **{CHANNEL_PROMO.get('weekly_draw_prize', 5000)}** монет среди подписчиков
+• 🔥 Золотой час ({GOLDEN_HOUR['start']}:00–{GOLDEN_HOUR['end']}:00): ×{GOLDEN_HOUR['multiplier']} за сообщения
+• 🔑 Кодовое слово: напиши его первым и получи **+{SECRET_WORD['reward']}** монет (подписчикам канала ×{CHANNEL_PROMO.get('secret_word_bonus_mult', 2)})
+• 💸 Счастливая монетка: бонус за сообщение
+• 📢 Канал: **+{CHANNEL_WELCOME_BONUS}** сразу и **+{CHANNEL_BONUS}/день** (растёт со стажем) + розыгрыш **{CHANNEL_PROMO.get('weekly_draw_prize', 5000)}** монет
 • {invite_line}
-• 💼 Работа: от 30 до 250 монет
-• 📜 Квесты: 50-400 монет (×множитель ранга)
-• 🎰 Казино: рискни и выиграй!
-• 🐾 Питомцы: пассивный доход, корми их — они растут в уровне и приносят больше монет!
-• 🏅 Бонус ранга: начисляется каждый день автоматически
-• 🔥 Серия входов: бонусы до 10000 монет
-• ⚡ Бусты: временные улучшения (работа ×2, сообщения ×2, питомцы ×2, без лимита)
-• 🏆 Магазин рангов: купи ранг за монеты!
+• 💼 Работа: 30–250 • 📜 Квесты: 50–400 (×ранг)
+• 🎰 Казино • 🐾 Питомцы • 🏅 Бонус ранга • 🔥 Серия входов • ⚡ Бусты • 🏆 Магазин рангов
 
 🎮 **Команды:**
-• `/старт` — Главное меню
-• `/профиль` — Твой профиль
-• `/работа` — Заработать монеты
-• `/квесты` — Ежедневные задания
-• `/топ` — Рейтинг игроков
-• `/топ недели` — Рейтинг активности за неделю
-• `/достижения` — Твои ачивки
-• `/подарок <ID> <сумма>` — Подарить монеты (или ответь на сообщение + `/подарок <сумма>`)
-• `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
-• `/рулетка` — Казино рулетка (кнопки, выбери ставку)
-• `/кости` — Казино кости (кнопки, ставка + угадай число)
-• `/кнб` — Камень-ножницы-бумага (вкладка казино: выбери ставку и ход)
-• `/канал` — Подписка на канал: +{CHANNEL_WELCOME_BONUS} монет сразу и +{CHANNEL_BONUS} каждый день (бонус растёт со стажем)
-• `/инфо` — Возможности бота, приглашения и канал
-• `/купить_питомца <тип> <имя>` — Купить питомца
+• `/старт` — меню • `/профиль` — профиль • `/работа` — заработок
+• `/квесты` • `/топ` • `/топ недели` • `/достижения`
+• `/подарок <ID> <сумма>` — подарить (или ответ + `/подарок <сумма>`)
+• `/кто <ник>` — найти игрока (или ответ + `/кто`)
+• `/казино` — Рулетка, Кости, Слоты, КНБ (кнопки, выбери ставку)
+• `/рулетка`, `/кости`, `/слоты`, `/кнб` — те же игры командой
+• `/канал` — подписка • `/инфо` — о боте
+• `/купить_питомца <тип> <имя>` — питомец
 
 🤗 **РП-команды** (ответь на сообщение или укажи ID):
 • `/обнять`, `/поцеловать`, `/погладить`, `/пощекотать`, `/дать_пять`, `/подружиться`
 • `/ударить`, `/пнуть`, `/укусить`, `/кинуть_снежок`
 
-🎲 **Развлечения:**
-• `/слоты` — Слоты (x4–x25, кнопки, выбери ставку)
-• `/дуэль <ставка>` — Дуэль 1 на 1 за монеты
-• `/викторина` — Вопрос с вариантами ответа
-• `/угадай` — Угадай число от 1 до 100
-• `/предсказание` — Предсказание дня
+💍 **Семья:**
+• `/брак` — твой брак; `/брак <ID>` или ответ + `/брак` — предложение
+• `/развод` — развестись
 
-🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки от новичков
-автоматически удаляются; со 2-го нарушения — мут (10 мин → 1 ч → 6 ч → 24 ч),
-за злостный спам — удаление из чата вместе с сообщениями."""
+🎲 **Развлечения:**
+• `/дуэль <ставка>` — дуэль 1 на 1
+• `/викторина` — вопрос с вариантами • `/угадай` — число 1–100
+• `/предсказание` — предсказание дня
+
+🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки новичков удаляются;
+со 2-го нарушения мут (10 мин → 1 ч → 6 ч → 24 ч), за злостный спам — удаление."""
 
     if has_perm(chat_id, user_id, "warn"):
         text += """
 
-━━━━━━━━━━━━━━━━━━
+┈┈┈┈┈┈┈┈┈┈
 👮 **Модератор:**
-• Ответь на сообщение + `/мут` — мут на 1 час
-• `/мут <ID> <часы>` — мут на срок (максимум зависит от ранга)
-• `/размут <ID>` или ответь на сообщение + `/размут` — снять мут
-• Ответь на сообщение + `/варн [причина]` или `/варн <ID> [причина]` — предупреждение (3 варна → автомул на час)
-• `/варны <ID>` или ответь на сообщение + `/варны` — история предупреждений
-• Ответь на сообщение + `/удалить` — удалить сообщение"""
+• Ответ + `/мут` или `/мут <ID> <часы>` — мут (максимум по рангу)
+• Ответ + `/размут` или `/размут <ID>` — снять мут
+• Ответ + `/варн [причина]` или `/варн <ID> [причина]` — предупреждение (3 варна → мут на час)
+• `/варны <ID>` или ответ + `/варны` — история предупреждений
+• Ответ + `/удалить` — удалить сообщение"""
 
     if has_perm(chat_id, user_id, "ban"):
         text += """
-• Ответь на сообщение + `/бан` — удалить из чата с запретом возврата
-• Ответь на сообщение + `/разбан` или `/разбан <ID>` — сбросить страйки и получить подсказку по разбану (сам разбан — в настройках чата MAX)
-• `/снять_варн <ID>` или ответь на сообщение + `/снять_варн` — снять предупреждение"""
+• Ответ + `/бан` — удалить из чата с запретом возврата
+• Ответ + `/разбан` или `/разбан <ID>` — сбросить страйки и получить подсказку (сам разбан — в настройках чата MAX)
+• `/снять_варн <ID>` или ответ + `/снять_варн` — снять предупреждение"""
 
     if has_perm(chat_id, user_id, "clean_messages"):
         text += """
-• `/очистить <ID> [N]` или ответь на сообщение + `/очистить [N]` — удалить последние N сообщений (до 50 по умолчанию)
-• `/стопслово <слово>` — запретить слово (`слово*` — по началу слова)
-• `/разстопслово <слово>` — снять запрет
-• `/стопслова` — список запрещённых слов
+• `/очистить <ID> [N]` или ответ + `/очистить [N]` — удалить N сообщений (до 50)
+• `/стопслово <слово>` (`слово*` — по началу) • `/разстопслово <слово>` • `/стопслова`
 • `/журнал [N]` — последние действия модерации"""
 
     if has_perm(chat_id, user_id, "pin_msg"):
         text += """
-• Ответь на сообщение + `/закрепить` — закрепить сообщение
-• `/открепить` — открепить сообщение"""
+• Ответ + `/закрепить` — закрепить сообщение • `/открепить` — открепить"""
 
     if has_perm(chat_id, user_id, "title_creator"):
         text += """
-• `/титул <текст>` — поставить свой титул (`/титул сбросить` — убрать)"""
+• `/титул <текст>` — свой титул (`/титул сбросить` — убрать)"""
 
     if has_perm(chat_id, user_id, "stats"):
         text += """
@@ -946,9 +939,7 @@ def cmd_help(chat_id, user_id):
 
     if has_perm(chat_id, user_id, "edit_chat_title"):
         text += """
-• `/название <текст>` — изменить название чата
-• `/описание <текст>` — изменить описание чата (`/описание сбросить` — очистить)
-• `/аватар <url>` — изменить аватар чата"""
+• `/название <текст>` • `/описание <текст>` (`/описание сбросить` — очистить) • `/аватар <url>` — изменить чат"""
 
     if has_perm(chat_id, user_id, "announce"):
         text += """
@@ -956,21 +947,21 @@ def cmd_help(chat_id, user_id):
 
     if has_perm(chat_id, user_id, "chat_admins"):
         text += """
-• `/админ <ID>` или ответь на сообщение + `/админ` — назначить администратора MAX в чате
-• `/снять_админа <ID>` или ответь на сообщение + `/снять_админа` — снять администратора MAX в чате"""
+• `/админ <ID>` или ответ + `/админ` — назначить администратора MAX
+• `/снять_админа <ID>` или ответ + `/снять_админа` — снять администратора MAX"""
 
     if has_perm(chat_id, user_id, "assign_roles"):
         text += """
-• `/назначить <ID> <роль>` или ответь на сообщение + `/назначить <роль>` — назначить роль"""
+• `/назначить <ID> <роль>` или ответ + `/назначить <роль>` — назначить роль"""
 
     if is_bot_owner(user_id, chat_id):
         text += """
 
-━━━━━━━━━━━━━━━━━━
+┈┈┈┈┈┈┈┈┈┈
 👑 **Владелец:**
-• `/передать_владельца <ID>` или ответь на сообщение + `/передать_владельца` — передать права владельца
-• `/выдать <ID> <сумма>` или ответь на сообщение + `/выдать <сумма>` — выдать монеты
-• `/забрать <ID> <сумма>` или ответь на сообщение + `/забрать <сумма>` — забрать монеты
+• `/передать_владельца <ID>` или ответ — передать права владельца
+• `/выдать <ID> <сумма>` или ответ + `/выдать <сумма>` — выдать монеты
+• `/забрать <ID> <сумма>` или ответ + `/забрать <сумма>` — забрать монеты
 • Владельцу доступны все права модерации (см. выше)"""
 
     return {"text": text, "buttons": [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]}
@@ -1563,6 +1554,104 @@ def cmd_rp(chat_id, user_id, action, target_id):
     a = get_user_name(actor) if actor else f"ID:{user_id}"
     b = get_user_name(target)
     return with_back(random.choice(variants).format(a=a, b=b))
+
+
+# ---------- 💍 Браки ----------
+_marriage_proposals = {}  # proposal_id -> {"chat_id", "proposer", "target", "created"}
+MARRIAGE_TTL_SEC = 600
+
+
+def cmd_marriage(chat_id, user_id, target_id):
+    """Предложение руки и сердца: кнопка «Принять» для избранника(цы)."""
+    if str(user_id) == str(target_id):
+        return with_back("❌ Нельзя сделать предложение самому себе")
+    proposer = get_user(chat_id, user_id)
+    target = get_user(chat_id, target_id)
+    if not proposer or not target:
+        return with_back("❌ Пользователь не найден")
+    if get_spouse(chat_id, user_id):
+        return with_back("❌ Ты уже в браке. Сначала разведись: `/развод`")
+    if get_spouse(chat_id, target_id):
+        return with_back(f"❌ **{get_user_name(target)}** уже в браке")
+    proposal_id = str(random.randint(100000, 999999))
+    while proposal_id in _marriage_proposals:
+        proposal_id = str(random.randint(100000, 999999))
+    _marriage_proposals[proposal_id] = {"chat_id": str(chat_id), "proposer": str(user_id),
+                                        "target": str(target_id), "created": time.time()}
+    text = (f"💍 **Предложение руки и сердца!**\n\n"
+            f"**{get_user_name(proposer)}** делает предложение **{get_user_name(target)}**!\n\n"
+            f"💞 Сыграете свадьбу?")
+    buttons = [[
+        {"type": "callback", "text": "💍 Принять", "payload": f"marriage_accept_{proposal_id}"},
+        {"type": "callback", "text": "💔 Отказаться", "payload": f"marriage_decline_{proposal_id}"},
+    ]]
+    return {"text": text, "buttons": buttons}
+
+
+def cmd_marriage_accept(chat_id, user_id, proposal_id):
+    prop = _marriage_proposals.get(proposal_id)
+    if not prop or prop["chat_id"] != str(chat_id):
+        return with_back("❌ Предложение уже неактивно")
+    if time.time() - prop["created"] > MARRIAGE_TTL_SEC:
+        _marriage_proposals.pop(proposal_id, None)
+        return with_back("⏳ Время предложения истекло")
+    if str(user_id) != prop["target"]:
+        return with_back("❌ Это предложение сделано не тебе")
+    proposer = get_user(chat_id, prop["proposer"])
+    target = get_user(chat_id, prop["target"])
+    if not proposer or not target:
+        return with_back("❌ Пользователь не найден")
+    if get_spouse(chat_id, prop["proposer"]) or get_spouse(chat_id, prop["target"]):
+        _marriage_proposals.pop(proposal_id, None)
+        return with_back("❌ Кто-то из вас уже в браке")
+    _marriage_proposals.pop(proposal_id, None)
+    married_at = create_marriage(chat_id, prop["proposer"], prop["target"])
+    if not married_at:
+        return with_back("❌ Не удалось заключить брак — кто-то уже в браке")
+    when = parse_datetime(married_at)
+    when_str = when.strftime('%d.%m.%Y') if when else ""
+    text = (f"💍 **Свадьба состоялась!**\n\n"
+            f"❤️ **{get_user_name(proposer)}** и **{get_user_name(target)}** теперь в браке!")
+    if when_str:
+        text += f"\n📅 Дата свадьбы: **{when_str}**"
+    return with_back(text)
+
+
+def cmd_marriage_decline(chat_id, user_id, proposal_id):
+    prop = _marriage_proposals.get(proposal_id)
+    if not prop or prop["chat_id"] != str(chat_id):
+        return with_back("❌ Предложение уже неактивно")
+    if str(user_id) != prop["target"]:
+        return with_back("❌ Это предложение сделано не тебе")
+    _marriage_proposals.pop(proposal_id, None)
+    return with_back("💔 Предложение отклонено...")
+
+
+def cmd_marriage_info(chat_id, user_id):
+    spouse_row = get_spouse(chat_id, user_id)
+    back = [[{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]]
+    if not spouse_row:
+        return {"text": ("💍 **Брак**\n\nТы пока не в браке.\n"
+                         "Сделай предложение: `/брак <ID>` или ответь на сообщение + `/брак`.\n"
+                         "Развод: `/развод`."),
+                "buttons": back}
+    spouse = get_user(chat_id, spouse_row["spouse_id"])
+    spouse_name = get_user_name(spouse) if spouse else f"ID:{spouse_row['spouse_id']}"
+    married_at = parse_datetime(spouse_row.get("married_at"))
+    when = f"\n📅 В браке с: **{married_at.strftime('%d.%m.%Y')}**" if married_at else ""
+    return {"text": (f"💍 **Брак**\n\n❤️ Твой(я) супруг(а): **{spouse_name}**{when}\n\n"
+                     "Развод: `/развод`"),
+            "buttons": back}
+
+
+def cmd_divorce(chat_id, user_id):
+    spouse_id = delete_marriage(chat_id, user_id)
+    if not spouse_id:
+        return with_back("❌ Ты не в браке")
+    spouse = get_user(chat_id, spouse_id)
+    spouse_name = get_user_name(spouse) if spouse else f"ID:{spouse_id}"
+    user = get_user(chat_id, user_id)
+    return with_back(f"💔 **Развод!**\n\n{get_user_name(user)} и {spouse_name} больше не в браке.")
 
 
 def cmd_statistics(chat_id, requester_id):
@@ -2188,5 +2277,11 @@ def handle_callback(chat_id, user_id, callback_data):
     # Дуэли
     if callback_data.startswith("duel_accept_"):
         return cmd_duel_accept(chat_id, user_id, callback_data.replace("duel_accept_", ""))
+
+    # Браки
+    if callback_data.startswith("marriage_accept_"):
+        return cmd_marriage_accept(chat_id, user_id, callback_data.replace("marriage_accept_", ""))
+    if callback_data.startswith("marriage_decline_"):
+        return cmd_marriage_decline(chat_id, user_id, callback_data.replace("marriage_decline_", ""))
 
     return with_back("❓ Неизвестная команда")

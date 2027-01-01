@@ -160,6 +160,15 @@ def init_db():
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE INDEX IF NOT EXISTS idx_mod_journal_chat ON mod_journal(chat_id, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS marriages (
+                    chat_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    spouse_id TEXT NOT NULL,
+                    married_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (chat_id, user_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_marriages_chat ON marriages(chat_id);
             """)
 
             cur.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS channel_bonus_date DATE")
@@ -1395,3 +1404,45 @@ def unlock_achievement(chat_id, user_id, key, ach):
                         (",".join(achs), ach["reward"], str(chat_id), str(user_id)))
 
 
+
+# ===== 💍 Браки =====
+def get_spouse(chat_id, user_id):
+    """Строка брака пользователя: {'spouse_id', 'married_at'} или None."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT spouse_id, married_at FROM marriages WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            return cur.fetchone()
+
+
+def create_marriage(chat_id, user1_id, user2_id):
+    """Заключает брак (две симметричные записи). Возвращает married_at или None,
+    если кто-то из двоих уже состоит в браке."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM marriages WHERE chat_id=%s AND user_id IN (%s, %s) LIMIT 1",
+                        (str(chat_id), str(user1_id), str(user2_id)))
+            if cur.fetchone():
+                return None
+            cur.execute(
+                "INSERT INTO marriages (chat_id, user_id, spouse_id) VALUES (%s,%s,%s), (%s,%s,%s) "
+                "RETURNING married_at",
+                (str(chat_id), str(user1_id), str(user2_id),
+                 str(chat_id), str(user2_id), str(user1_id)))
+            row = cur.fetchone()
+            return row["married_at"] if row else datetime.now()
+
+
+def delete_marriage(chat_id, user_id):
+    """Развод: удаляет обе записи пары. Возвращает id бывшего супруга или None."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT spouse_id FROM marriages WHERE chat_id=%s AND user_id=%s",
+                        (str(chat_id), str(user_id)))
+            row = cur.fetchone()
+            if not row:
+                return None
+            spouse_id = row["spouse_id"]
+            cur.execute("DELETE FROM marriages WHERE chat_id=%s AND user_id IN (%s, %s)",
+                        (str(chat_id), str(user_id), str(spouse_id)))
+            return spouse_id
