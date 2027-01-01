@@ -462,7 +462,7 @@ def webhook():
                 return jsonify({"ok": True})
 
         # Вся остальная обработка (антиспам для обычных, БД, команды, ответы) — в фоне.
-        _update_pool.submit(_process_update, data)
+        _submit_update(_process_update, data)
         return jsonify({"ok": True})
     except Exception as e:
         logger.error(f"[WEBHOOK] EXCEPTION: {e}", exc_info=True)
@@ -470,6 +470,35 @@ def webhook():
 
 
 _update_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="update")
+
+# ⏱ Сторож пула обработки: Python-поток нельзя прервать извне, поэтому если задачи
+# пришли, а ни одна не завершается дольше WATCHDOG_STUCK_SEC — завершаем процесс,
+# и gunicorn поднимает свежий воркер (иначе бот молча перестаёт отвечать).
+_update_stats = {"submitted": 0, "completed": 0, "last_done": time.time()}
+_update_stats_lock = threading.Lock()
+WATCHDOG_STUCK_SEC = 90
+
+
+def _submit_update(fn, *args):
+    with _update_stats_lock:
+        _update_stats["submitted"] += 1
+    return _update_pool.submit(fn, *args)
+
+
+def update_pool_watchdog(interval_seconds=15, stuck_seconds=WATCHDOG_STUCK_SEC):
+    while True:
+        time.sleep(interval_seconds)
+        try:
+            with _update_stats_lock:
+                pending = _update_stats["submitted"] - _update_stats["completed"]
+                idle = time.time() - _update_stats["last_done"]
+            if pending > 0 and idle > stuck_seconds:
+                logger.error(f"[WATCHDOG] Пул обработки завис: в очереди {pending} задач, "
+                             f"последняя завершилась {int(idle)} с назад — перезапускаю воркер")
+                sys.stderr.flush()
+                os._exit(1)
+        except Exception as e:
+            logger.error(f"[WATCHDOG] Ошибка: {e}")
 
 
 def _get_reply_mid(message):
@@ -1291,6 +1320,10 @@ def _process_update(data):
 
     except Exception as e:
         logger.error(f"[UPDATE] EXCEPTION: {e}", exc_info=True)
+    finally:
+        with _update_stats_lock:
+            _update_stats["completed"] += 1
+            _update_stats["last_done"] = time.time()
 
 
 def daily_bonuses_loop(interval_seconds=60):
@@ -1409,6 +1442,12 @@ try:
                      daemon=True, name="quiz-schedule").start()
 except Exception as e:
     logger.error(f"[QUIZ] Не удалось запустить расписание викторин: {e}")
+
+# Сторож пула обработки обновлений: если пул завис — перезапускает воркер
+try:
+    threading.Thread(target=update_pool_watchdog, daemon=True, name="update-watchdog").start()
+except Exception as e:
+    logger.error(f"[WATCHDOG] Не удалось запустить: {e}")
 
 
 def keep_alive_loop(interval_seconds=600):
