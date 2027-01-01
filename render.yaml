@@ -1,0 +1,23 @@
+# Blueprint Render: веб-сервис MAX-бота (вебхук через Flask + gunicorn).
+# Секреты (DATABASE_URL, MAX_API_TOKEN) задаются в панели Render, не в репозитории.
+services:
+  - type: web
+    name: max-bot
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn bot:app
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: MAX_API_TOKEN
+        sync: false
+      - key: MAIN_CHAT_ID
+        value: "-81561236299954"
+      - key: MAX_WEBHOOK_URL
+        value: "https://max-bot-ml6h.onrender.com/webhook"
+      - key: CHAT_ID
+        value: "561485356"

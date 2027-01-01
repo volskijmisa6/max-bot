@@ -412,9 +412,12 @@ def kick_spammer(chat_id, user_id, name=None, announce=None):
                  f"Выдан мут на 24 часа.")
 
 
+APP_VERSION = "render-2027-01-01"
+
+
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"ok": True})
+    return jsonify({"ok": True, "version": APP_VERSION})
 
 
 @app.route("/webhook", methods=["POST"])
@@ -1363,6 +1366,31 @@ try:
                      daemon=True, name="quiz-schedule").start()
 except Exception as e:
     logger.error(f"[QUIZ] Не удалось запустить расписание викторин: {e}")
+
+
+def keep_alive_loop(interval_seconds=600):
+    """Render бесплатно усыпляет веб-сервис после 15 минут без входящих запросов.
+    Пингуем собственный публичный /health, чтобы бот не засыпал (744 ч/мес в лимите 750 ч).
+    На не-Render окружении RENDER_EXTERNAL_URL не задан — поток ничего не делает."""
+    base = (os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if not base:
+        return
+    url = base + "/health"
+    while True:
+        time.sleep(interval_seconds)
+        try:
+            r = requests.get(url, timeout=20)
+            logger.info(f"[KEEPALIVE] {url} -> {r.status_code}")
+        except Exception as e:
+            logger.error(f"[KEEPALIVE] Ошибка: {e}")
+
+
+# Не даём Render усыплять сервис (работает только при заданном RENDER_EXTERNAL_URL)
+try:
+    if os.getenv("RENDER_EXTERNAL_URL"):
+        threading.Thread(target=keep_alive_loop, daemon=True, name="keep-alive").start()
+except Exception as e:
+    logger.error(f"[KEEPALIVE] Не удалось запустить: {e}")
 
 
 if __name__ == "__main__":
