@@ -31,7 +31,7 @@ from collections import Counter, deque
 from datetime import datetime, timedelta
 
 from config import ANTISPAM, RANKS
-from database import get_user, get_bot_owner, set_mute, add_spam_strike, parse_datetime
+from database import get_user, get_bot_owner, set_mute, add_spam_strike, parse_datetime, is_bot_owner_anywhere
 
 BOT_USER_ID = os.getenv("BOT_USER_ID", "627346903")
 
@@ -114,6 +114,7 @@ class AntiSpam:
         self._muted_until = {}    # (chat_id, user_id) -> (until_datetime, display_name) — быстрый путь без БД
         self._sticker_streak = {} # (chat_id, user_id) -> deque[ts] — стикеры подряд (сбрасывается не-стикером)
         self._creator_cache = {}  # chat_id -> (creator_id, ts) — создатель чата (owner_id из MAX API)
+        self._bot_owner_any_cache = {}  # user_id -> (is_owner, ts) — владелец бота в каком-либо чате
         self.stats = {"deleted": 0, "muted": 0}
 
     # ---- кэши (меньше запросов к БД на каждое сообщение) ----
@@ -208,10 +209,26 @@ class AntiSpam:
             self._creator_cache[key] = (creator, now)
         return creator
 
+    def _is_bot_owner_anywhere(self, user_id):
+        """Владелец бота хотя бы в одном чате (таблица bot_owners) — кэш 5 минут."""
+        uid = str(user_id)
+        now = time.time()
+        cached = self._bot_owner_any_cache.get(uid)
+        if cached and now - cached[1] < 300:
+            return cached[0]
+        try:
+            ok = bool(is_bot_owner_anywhere(uid))
+        except Exception:
+            ok = False
+        self._bot_owner_any_cache[uid] = (ok, now)
+        return ok
+
     def _links_allowed(self, chat_id, user_id):
-        """Ссылки в чат разрешены только владельцу бота и создателю чата."""
+        """Ссылки в чат разрешены владельцу бота (в любом чате) и создателю чата."""
         uid = str(user_id)
         if str(self._owner_id(str(chat_id)) or "") == uid:
+            return True
+        if self._is_bot_owner_anywhere(uid):
             return True
         return self._chat_creator_id(chat_id) == uid
 

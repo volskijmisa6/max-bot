@@ -894,6 +894,14 @@ def is_bot_owner(user_id, chat_id):
     return owner_id == str(user_id)
 
 
+def is_bot_owner_anywhere(user_id):
+    """Является ли пользователь владельцем бота хотя бы в одном чате (таблица bot_owners)."""
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM bot_owners WHERE owner_id=%s LIMIT 1", (str(user_id),))
+            return cur.fetchone() is not None
+
+
 # === ИСПРАВЛЕННАЯ СИСТЕМА КВЕСТОВ ===
 
 def init_daily_quests(chat_id, user_id):
