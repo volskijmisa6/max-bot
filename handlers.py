@@ -554,6 +554,7 @@ def cmd_casino_menu(chat_id, user_id):
         [{"type": "callback", "text": "🎡 Рулетка (x2/x3/x5)", "payload": "casino_roulette"}],
         [{"type": "callback", "text": "🎲 Кости (x6)", "payload": "casino_dice"}],
         [{"type": "callback", "text": "🎰 Слоты (x4–x25)", "payload": "casino_slots"}],
+        [{"type": "callback", "text": "✊ КНБ (x2)", "payload": "casino_knb"}],
         [{"type": "callback", "text": "🔙 Назад", "payload": "back_to_start"}]
     ]
     return {"text": text, "buttons": buttons}
@@ -884,16 +885,20 @@ def cmd_help(chat_id, user_id):
 • `/кто <ник>` — Найти игрока (или ответь на сообщение + `/кто`)
 • `/рулетка` — Казино рулетка (кнопки, выбери ставку)
 • `/кости` — Казино кости (кнопки, ставка + угадай число)
+• `/кнб` — Камень-ножницы-бумага (вкладка казино: выбери ставку и ход)
 • `/канал` — Подписка на канал: +{CHANNEL_WELCOME_BONUS} монет сразу и +{CHANNEL_BONUS} каждый день (бонус растёт со стажем)
 • `/инфо` — Возможности бота, приглашения и канал
 • `/купить_питомца <тип> <имя>` — Купить питомца
+
+🤗 **РП-команды** (ответь на сообщение или укажи ID):
+• `/обнять`, `/поцеловать`, `/погладить`, `/пощекотать`, `/дать_пять`, `/подружиться`
+• `/ударить`, `/пнуть`, `/укусить`, `/кинуть_снежок`
 
 🎲 **Развлечения:**
 • `/слоты` — Слоты (x4–x25, кнопки, выбери ставку)
 • `/дуэль <ставка>` — Дуэль 1 на 1 за монеты
 • `/викторина` — Вопрос с вариантами ответа
 • `/угадай` — Угадай число от 1 до 100
-• `/кнб <камень|ножницы|бумага> [ставка]` — Камень-ножницы-бумага
 • `/предсказание` — Предсказание дня
 
 🛡 **Антиспам:** флуд, повторы, спам-текст и ссылки от новичков
@@ -1496,6 +1501,70 @@ def cmd_duel_accept(chat_id, user_id, duel_id):
     }
 
 
+# ---------- 🤗 РП-команды ----------
+# Цель — по ответу на сообщение или по ID. {a} — кто делает, {b} — над кем.
+RP_COMMANDS = {
+    "обнять": [
+        "{a} крепко обнимает {b} 🤗",
+        "{a} заключает {b} в тёплые объятия 🫂",
+        "{a} нежно прижимает {b} к себе 🤗",
+    ],
+    "поцеловать": [
+        "{a} нежно целует {b} в щёчку 😘",
+        "{a} дарит {b} воздушный поцелуй 💋",
+        "{a} чмокает {b} в макушку 😘",
+    ],
+    "погладить": [
+        "{a} гладит {b} по голове ✋",
+        "{a} ласково треплет {b} по волосам 😊",
+    ],
+    "пощекотать": [
+        "{a} щекочет {b} 😆",
+        "{a} нападает на {b} с щекоткой 🤣",
+    ],
+    "дать_пять": [
+        "{a} даёт {b} пять ✋",
+        "{a} и {b} звонко отбивают пятюню ✋",
+    ],
+    "подружиться": [
+        "{a} протягивает {b} руку дружбы 🤝",
+        "{a} предлагает {b} дружить 🤝",
+    ],
+    "ударить": [
+        "{a} отвешивает {b} оплеуху 👊",
+        "{a} бьёт {b} 👊",
+    ],
+    "пнуть": [
+        "{a} отвешивает {b} пинок 🦵",
+        "{a} пыряет {b} под зад 🦵",
+    ],
+    "укусить": [
+        "{a} кусает {b} 😬",
+        "{a} цапает {b} за руку 😬",
+    ],
+    "кинуть_снежок": [
+        "{a} кидает снежок в {b} ❄️",
+        "{a} лепит снежок и запускает его прямо в {b} ❄️🎯",
+    ],
+}
+
+
+def cmd_rp(chat_id, user_id, action, target_id):
+    """РП-команда: «{a} делает {b}». Цель — по ответу на сообщение или по ID."""
+    variants = RP_COMMANDS.get(action)
+    if not variants:
+        return None
+    if str(user_id) == str(target_id):
+        return with_back("❌ Нельзя сделать это самому себе — выбери другого участника")
+    actor = get_user(chat_id, user_id)
+    target = get_user(chat_id, target_id)
+    if not target:
+        return with_back("❌ Пользователь не найден")
+    a = get_user_name(actor) if actor else f"ID:{user_id}"
+    b = get_user_name(target)
+    return with_back(random.choice(variants).format(a=a, b=b))
+
+
 def cmd_statistics(chat_id, requester_id):
     requester = get_user(chat_id, requester_id)
     with get_conn() as conn:
@@ -1591,6 +1660,9 @@ def casino_bet_screen(chat_id, user_id, game):
     elif game == "dice":
         emoji, title, min_bet, prefix = "🎲", "Кости", CASINO["min_bet"], "casino_dice_bet_"
         rules = f"Мин. ставка: {min_bet} • x6 за угаданное число"
+    elif game == "knb":
+        emoji, title, min_bet, prefix = "✊", "Камень-ножницы-бумага", GAMES.get("knb_min_bet", 10), "casino_knb_bet_"
+        rules = f"Мин. ставка: {min_bet} • x2 за победу • ничья — возврат ставки"
     else:  # slots
         emoji, title, min_bet, prefix = "🎰", "Слоты", GAMES.get("slot_min_bet", 10), "casino_slots_bet_"
         rules = f"Мин. ставка: {min_bet} • x4–x25"
@@ -1667,6 +1739,32 @@ def casino_slots_play(chat_id, user_id, bet):
     result = cmd_slots(chat_id, user_id, bet)
     text = result.get("text") if isinstance(result, dict) else result
     return _casino_result_screen(text, f"casino_slots_bet_{bet}")
+
+
+def casino_knb_screen(chat_id, user_id, bet):
+    """Экран выбора Камень/Ножницы/Бумага в казино (ставка уже выбрана)."""
+    user = get_user(chat_id, user_id)
+    balance = user["balance"] if user else 0
+    text = (f"✊ **Казино — Камень-ножницы-бумага**\n"
+            f"🎰 Ставка: **{bet}** монет\n"
+            f"💰 Баланс: **{balance}** монет\n\n"
+            f"Что покажешь?")
+    buttons = [[
+        {"type": "callback", "text": "🪨 Камень", "payload": f"casino_knb_play_{bet}_r"},
+        {"type": "callback", "text": "✂️ Ножницы", "payload": f"casino_knb_play_{bet}_s"},
+        {"type": "callback", "text": "📄 Бумага", "payload": f"casino_knb_play_{bet}_p"},
+    ], [
+        {"type": "callback", "text": "🔁 Ставка", "payload": "casino_knb"},
+        {"type": "callback", "text": "🔙 Казино", "payload": "casino_menu"},
+    ]]
+    return {"text": text, "buttons": buttons}
+
+
+def casino_knb_play(chat_id, user_id, bet, choice):
+    """Ход в КНБ из казино: результат + кнопки «Ещё раз» (к выбору хода) и «Казино»."""
+    result = cmd_knb(chat_id, user_id, choice, str(bet))
+    text = result.get("text") if isinstance(result, dict) else result
+    return _casino_result_screen(text, f"casino_knb_bet_{bet}")
 
 
 def _fmt_sec(sec):
@@ -1755,18 +1853,28 @@ def cmd_knb(chat_id, user_id, choice_raw, bet_str=None):
             return with_back("❌ Недостаточно монет")
         if not spend(chat_id, user_id, bet):
             return with_back("❌ Недостаточно монет")
+        # КНБ — игра вкладки казино: учитываем как игру в казино
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("UPDATE users SET casino_plays = casino_plays + 1 WHERE chat_id=%s AND user_id=%s",
+                            (str(chat_id), str(user_id)))
 
     bot_choice = random.choice(list(games.KNB_CHOICES.keys()))
     icons = games.KNB_CHOICES
     head = f"✊ **КНБ**\n\nТы: {icons[choice]} {choice} | Бот: {icons[bot_choice]} {bot_choice}\n\n"
     if choice == bot_choice:
         if bet: add_balance(chat_id, user_id, bet)
-        return with_back(head + "🤝 Ничья!" + (" Ставка возвращена." if bet else ""))
-    if games.KNB_BEATS[choice] == bot_choice:
+        text = head + "🤝 Ничья!" + (" Ставка возвращена." if bet else "")
+    elif games.KNB_BEATS[choice] == bot_choice:
         winnings = bet * 2
         if bet: add_balance(chat_id, user_id, winnings)
-        return with_back(head + ("🎉 Победа! Выигрыш: **+%d** монет" % winnings if bet else "🎉 Победа!"))
-    return with_back(head + (f"💸 Проигрыш: **-{bet}** монет" if bet else "💸 Проигрыш!"))
+        text = head + ("🎉 Победа! Выигрыш: **+%d** монет" % winnings if bet else "🎉 Победа!")
+    else:
+        text = head + (f"💸 Проигрыш: **-{bet}** монет" if bet else "💸 Проигрыш!")
+    if bet:
+        update_quest_progress(chat_id, user_id, "casino1", 1)
+        check_achievements(chat_id, user_id)
+    return with_back(text)
 
 
 def cmd_prediction(chat_id, user_id):
@@ -2045,6 +2153,15 @@ def handle_callback(chat_id, user_id, callback_data):
     if callback_data.startswith("casino_slots_bet_"):
         bet = int(callback_data.replace("casino_slots_bet_", ""))
         return casino_slots_play(chat_id, user_id, bet)
+    if callback_data == "casino_knb":
+        return casino_bet_screen(chat_id, user_id, "knb")
+    if callback_data.startswith("casino_knb_bet_"):
+        bet = int(callback_data.replace("casino_knb_bet_", ""))
+        return casino_knb_screen(chat_id, user_id, bet)
+    if callback_data.startswith("casino_knb_play_"):
+        rest = callback_data.replace("casino_knb_play_", "")
+        bet_str, choice = rest.rsplit("_", 1)
+        return casino_knb_play(chat_id, user_id, int(bet_str), choice)
     if callback_data == "casino_menu":
         return cmd_casino_menu(chat_id, user_id)
 

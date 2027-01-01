@@ -14,12 +14,13 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       cmd_who_is, cmd_who_reply, cmd_statistics, on_message, on_invite, handle_callback,
                       cmd_reply_mute, cmd_reply_ban, cmd_ban, cmd_unban, cmd_reply_unban,
                       cmd_duel, cmd_channel,
+                      cmd_rp, RP_COMMANDS,
                       cmd_gift, cmd_gift_reply, cmd_top, cmd_top_week, cmd_achievements,
                       cmd_transfer_owner,
                       cmd_quests, cmd_work_menu,
                       cmd_quiz, cmd_guess, cmd_knb, cmd_prediction,
                       casino_bet_screen, casino_roulette_play, casino_dice_screen,
-                      casino_dice_guess, casino_slots_play, CHANNEL_BONUS,
+                      casino_dice_guess, casino_slots_play, casino_knb_screen, casino_knb_play, CHANNEL_BONUS,
                       on_channel_subscribe, on_channel_unsubscribe,
                       cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
                       cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
@@ -1053,6 +1054,20 @@ def _process_update(data):
                 else:
                     reply = "❌ Формат: `/дуэль <ставка>`"
 
+            elif text.startswith("/") and text.split(maxsplit=1)[0][1:].lower() in RP_COMMANDS:
+                # 🤗 РП-команды: цель — ответ на сообщение или ID вторым словом
+                rp_cmd = text.split(maxsplit=1)[0][1:].lower()
+                args = text.split(maxsplit=1)
+                arg = args[1].strip() if len(args) > 1 else ""
+                if arg:
+                    target_id = arg if arg.isdigit() else None
+                else:
+                    target_id = _reply_target_id(chat_id, message)
+                if not target_id:
+                    reply = (f"❌ Формат: `/{rp_cmd} <ID>` или ответь на сообщение + `/{rp_cmd}`")
+                else:
+                    reply = cmd_rp(chat_id, user_id, rp_cmd, str(target_id))
+
             elif text.startswith("/канал"):
                 reply = cmd_channel(chat_id, user_id)
 
@@ -1203,7 +1218,8 @@ def _process_update(data):
                     bet_str = parts[2] if len(parts) >= 3 else None
                     reply = cmd_knb(chat_id, user_id, parts[1], bet_str)
                 else:
-                    reply = "❌ Формат: `/кнб камень|ножницы|бумага [ставка]`"
+                    # КНБ перенесена во вкладку казино: без аргументов — экран ставок
+                    reply = casino_bet_screen(chat_id, user_id, "knb")
             elif text.startswith("/предсказание"):
                 reply = cmd_prediction(chat_id, user_id)
 
