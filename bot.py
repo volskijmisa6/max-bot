@@ -23,7 +23,7 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       on_channel_subscribe, on_channel_unsubscribe,
                       cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
                       cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
-                      cmd_journal, cmd_give_coins, cmd_set_title, mod_check)
+                      cmd_journal, cmd_give_coins, cmd_set_title, cmd_my_rank, mod_check)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, set_rank, set_mute, save_recent_message,
                       buy_pet,
@@ -32,6 +32,7 @@ from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_ow
                       get_channel_chats_for_draw, draw_channel_weekly, channel_week_key,
                       has_perm, log_mod_action, find_stopword, get_stopwords)
 from config import RANKS, ANTISPAM, GAMES, CHANNEL_PROMO
+from command_aliases import canonicalize_command, ranks_list_text
 from antispam import antispam
 import games
 from hints import start_hint_loop, maybe_send_promo, HOURLY_PROMO, hourly_promo_buttons
@@ -635,10 +636,27 @@ def _process_update(data):
 
             reply = None
 
+            # «Наивные» команды игроков (/работы, /ранги, /коси, /прафиль, /снять варн...)
+            # сводим к каноническим до разбора команд ниже.
+            if text.startswith("/"):
+                text = canonicalize_command(text)
+
             if text.startswith("/старт"):
                 reply = cmd_start(chat_id, user_id, username)
             elif text.startswith("/профиль"):
                 reply = cmd_profile(chat_id, user_id)
+            elif text.startswith("/мой_ранг"):
+                reply = cmd_my_rank(chat_id, user_id)
+            elif text.startswith("/ранги"):
+                reply = ranks_list_text(RANKS)
+            elif text.startswith("/казино"):
+                reply = handle_callback(chat_id, user_id, "casino_menu")
+            elif text.startswith("/питомцы"):
+                reply = handle_callback(chat_id, user_id, "pets")
+            elif text.startswith("/бусты"):
+                reply = handle_callback(chat_id, user_id, "boosts")
+            elif text.startswith("/магазин_рангов"):
+                reply = handle_callback(chat_id, user_id, "rank_shop")
             elif text.startswith("/помощь") or text.startswith("/help"):
                 reply = cmd_help(chat_id, user_id)
             elif text.startswith("/квесты"):
@@ -680,7 +698,7 @@ def _process_update(data):
                 else:
                     reply = casino_bet_screen(chat_id, user_id, "dice")
 
-            elif text.startswith("/купить_питомца "):
+            elif text.startswith("/купить_питомца"):
                 try:
                     parts = text.split(maxsplit=2)
                     pet_type = parts[1]
