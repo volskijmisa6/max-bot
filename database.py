@@ -1,4 +1,5 @@
 import os
+import queue as _queue
 import psycopg2
 from psycopg2.extras import RealDictCursor
 from contextlib import contextmanager
@@ -186,17 +187,99 @@ def init_db():
             cur.execute("DELETE FROM recent_messages WHERE created_at < NOW() - INTERVAL '7 days'")
 
 
+# ⚡ Пул соединений к Neon: раньше на каждый запрос открывалось новое соединение
+# (при наплыве сообщений это сотни подключений в секунду — Neon отвечал медленно
+# или ставил соединения в очередь, а потоки вебхука залипали). Теперь соединения
+# переиспользуются. Плюс жёсткие таймауты: подключение не дольше 5 с, запрос —
+# не дольше 8 с, чтобы поток никогда не завис навсегда.
+import time as _time
+
+_DB_POOL = _queue.LifoQueue(maxsize=24)
+_DB_POOL_MAX_IDLE = 24
+_DB_CONNECT_TIMEOUT = 5
+_DB_STATEMENT_TIMEOUT_MS = 8000
+_DB_IDLE_CHECK_AFTER = 60  # с — если соединение долго лежало, проверяем его SELECT 1
+
+
+def _new_connection():
+    return psycopg2.connect(
+        DATABASE_URL,
+        cursor_factory=RealDictCursor,
+        connect_timeout=_DB_CONNECT_TIMEOUT,
+        options=f"-c statement_timeout={_DB_STATEMENT_TIMEOUT_MS}",
+    )
+
+
+def _check_connection_alive(conn):
+    """Проверяет, что лежавшее в пуле соединение ещё живо (Neon может закрыть простаивающее)."""
+    if conn.closed:
+        return False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+        conn.rollback()
+        return True
+    except Exception:
+        return False
+
+
+def _acquire_connection():
+    while True:
+        try:
+            conn, last_used = _DB_POOL.get_nowait()
+        except _queue.Empty:
+            return _new_connection()
+        if conn.closed:
+            continue
+        if _time.time() - last_used > _DB_IDLE_CHECK_AFTER and not _check_connection_alive(conn):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            continue
+        return conn
+
+
+def _release_connection(conn, broken=False):
+    if broken or conn.closed:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return
+    try:
+        # Сбрасываем возможное незавершённое состояние перед возвратом в пул
+        conn.rollback()
+    except Exception:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        return
+    try:
+        _DB_POOL.put_nowait((conn, _time.time()))
+    except _queue.Full:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 @contextmanager
 def get_conn():
-    conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    conn = _acquire_connection()
+    broken = False
     try:
         yield conn
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            broken = True
         raise
     finally:
-        conn.close()
+        _release_connection(conn, broken)
 
 
 def get_user(chat_id, user_id):

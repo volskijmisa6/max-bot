@@ -417,11 +417,14 @@ def webhook():
         text = msg_data.get("text", "")
         msg_mid = msg_data.get("mid") or msg_data.get("message_id")
 
-        # Ключ: тип_события + ID_юзера + ID_сообщения (или текст) + округленное время.
+        # Ключ: тип_события + ID_юзера + ID_сообщения (или текст + округленное время).
         # ID сообщения обязателен: иначе два одинаковых сообщения подряд (например,
-        # от замьюченного) склеиваются, и второе не удаляется.
+        # от замьюченного) склеиваются, и второе не удаляется. Если mid есть —
+        # временной бакет НЕ добавляем: один и тот же mid, пришедший повторно на
+        # границе 2-секундного окна, должен считаться дублем (тот же request_key).
         timestamp_bucket = int(time.time() / 2)  # Группируем по 2 секунды
-        request_key = f"{update_type}:{sender_id}:{msg_mid or text}:{timestamp_bucket}"
+        mid_part = str(msg_mid) if msg_mid is not None else f"{text}:{timestamp_bucket}"
+        request_key = f"{update_type}:{sender_id}:{mid_part}"
 
         # Проверяем, не обрабатывали ли мы этот запрос недавно
         if request_key in recent_requests:
@@ -441,25 +444,20 @@ def webhook():
 
         logger.info(f"[WEBHOOK] Processing: {update_type}, User: {sender_id}, Text: {text[:30]}")
 
-        # ⚡ Мгновенный путь для замьюченного: проверка только по памяти (без БД)
-        # и удаление сразу же в потоке вебхука (при неудаче — очередь повторов).
+        # ⚡ Мгновенный путь для замьюченного: только проверка по памяти + постановка
+        # удаления в очередь воркеров. В потоке вебхука НЕЛЬЗЯ обращаться к MAX API
+        # и к БД: при наплыве сообщений блокирующие вызовы забивали все потоки
+        # gunicorn (16 шт.), и сервис переставал отвечать даже на /health.
         if update_type == "message_created" and sender_id and msg_mid is not None:
             chat_id = data.get("message", {}).get("recipient", {}).get("chat_id")
             if chat_id and antispam.is_muted_fast(chat_id, sender_id):
                 sender = data.get("message", {}).get("sender", {}) or {}
-                spam = antispam.check(chat_id, sender_id, text.strip(), sender=sender,
-                                      attachments=msg_data.get("attachments"))
-                if spam:
-                    # Приоритет №1: удаляем сообщение немедленно
-                    fast_delete_now(chat_id, msg_mid)
-                    if spam.get("kick"):
-                        username = sender.get("name") or sender.get("username") or "Пользователь"
-                        threading.Thread(
-                            target=kick_spammer,
-                            args=(chat_id, sender_id, spam.get("name") or username, spam.get("announce")),
-                            daemon=True,
-                        ).start()
-                    return jsonify({"ok": True})
+                # Приоритет №1: ставим сообщение на удаление (воркеры очереди удаления)
+                enqueue_delete(chat_id, msg_mid)
+                # Учёт флуда и страйков (может ходить в БД) — в фоне
+                _update_pool.submit(_handle_muted_message, chat_id, sender_id, text.strip(),
+                                    sender, msg_data.get("attachments"))
+                return jsonify({"ok": True})
 
         # Вся остальная обработка (антиспам для обычных, БД, команды, ответы) — в фоне.
         _update_pool.submit(_process_update, data)
@@ -520,6 +518,23 @@ _CHAT_ADMIN_403 = ("⚠️ Не удалось изменить чат: бот �
                    "с правом «Изменение информации о чате».")
 _CHAT_ADMIN_403_ADMIN = ("⚠️ Не удалось выполнить: бот должен быть администратором чата "
                          "с правом «Добавление администраторов».")
+
+
+def _handle_muted_message(chat_id, user_id, text, sender, attachments):
+    """Учёт сообщения замьюченного в фоне (может ходить в БД за страйками/кипом)."""
+    try:
+        spam = antispam.check(chat_id, user_id, text, sender=sender, attachments=attachments)
+        if not spam:
+            return
+        if spam.get("kick"):
+            username = (sender or {}).get("name") or (sender or {}).get("username") or "Пользователь"
+            threading.Thread(
+                target=kick_spammer,
+                args=(chat_id, user_id, spam.get("name") or username, spam.get("announce")),
+                daemon=True,
+            ).start()
+    except Exception as e:
+        logger.error(f"[MUTED] Ошибка обработки сообщения замьюченного: {e}")
 
 
 def _process_update(data):
