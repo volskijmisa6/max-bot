@@ -288,6 +288,8 @@ def _api_request(method, path, json_body=None, params=None, timeout=10):
         except Exception:
             body = {}
         logger.info(f"[API {method}] {path}: {r.status_code}")
+        if isinstance(body, dict) and body.get("success") in (False, "false"):
+            logger.warning(f"[API {method}] {path}: неуспех {body.get('code')}: {body.get('message')}")
         return r.status_code, body if isinstance(body, dict) else {}
     except Exception as e:
         logger.error(f"[API {method}] Ошибка {path}: {e}")
@@ -298,13 +300,17 @@ def api_pin_message(chat_id, message_id, notify=True):
     """Закрепление сообщения: PUT /chats/{chatId}/pin. Возвращает (ok, status)."""
     status, body = _api_request("PUT", f"/chats/{chat_id}/pin",
                                 json_body={"message_id": str(message_id), "notify": bool(notify)})
-    return status == 200 or body.get("success") in (True, "true"), status
+    return status == 200 and body.get("success") in (True, "true"), status
 
 
 def api_unpin_message(chat_id):
-    """Открепление сообщения: DELETE /chats/{chatId}/pin. Возвращает (ok, status)."""
+    """Открепление сообщения: DELETE /chats/{chatId}/pin. Возвращает (ok, status).
+
+    ВАЖНО: MAX API отвечает HTTP 200 даже на неуспех: {"success": false, "code": ..., "message": ...}
+    (например, "Chat ... has no pinned message"). Поэтому успех — только success == true,
+    иначе бот писал бы «Сообщение откреплено.», когда ничего не откреплено."""
     status, body = _api_request("DELETE", f"/chats/{chat_id}/pin")
-    return status == 200 or body.get("success") in (True, "true"), status
+    return status == 200 and body.get("success") in (True, "true"), status
 
 
 def api_patch_chat(chat_id, fields):
@@ -870,6 +876,10 @@ def _process_update(data):
                     elif status == 403:
                         api_send(chat_id, "⚠️ Не удалось открепить: бот должен быть администратором чата "
                                           "с правом «Закреплённые сообщения».")
+                    elif status == 200:
+                        # MAX ответил 200, но success=false — например, «Chat ... has no pinned message».
+                        api_send(chat_id, "⚠️ В чате нет закреплённого сообщения, которое бот может открепить. "
+                                          "Если закреплённые сообщения остались — снимите их вручную в приложении MAX.")
                     else:
                         api_send(chat_id, "⚠️ Не удалось открепить сообщение.")
                 reply = None
