@@ -559,14 +559,6 @@ def cmd_casino_menu(chat_id, user_id):
     return {"text": text, "buttons": buttons}
 
 
-def _casino_win_mult(chat_id, user_id):
-    """Множитель выигрыша казино: буст «🎰 x2 Казино» даёт ×2."""
-    try:
-        return 2.0 if has_active_boost(chat_id, user_id, "casino_x2") else 1.0
-    except Exception:
-        return 1.0
-
-
 def cmd_roulette(chat_id, user_id, bet):
     user = get_user(chat_id, user_id)
     if bet < CASINO["min_bet"]: return with_back(f"❌ Минимальная ставка: {CASINO['min_bet']} монет")
@@ -574,8 +566,7 @@ def cmd_roulette(chat_id, user_id, bet):
 
     if not spend(chat_id, user_id, bet): return with_back("❌ Недостаточно монет")
     multiplier = random.choice(CASINO["roulette_multipliers"])
-    win_mult = _casino_win_mult(chat_id, user_id)
-    winnings = int(bet * multiplier * win_mult) if multiplier > 0 else 0
+    winnings = int(bet * multiplier) if multiplier > 0 else 0
 
     if winnings > 0:
         add_balance(chat_id, user_id, winnings)
@@ -590,8 +581,7 @@ def cmd_roulette(chat_id, user_id, bet):
 
     if multiplier == 0:
         return with_back(f"🎡 **Рулетка**\n\n💸 Проигрыш: **-{bet}** монет\nПопробуй ещё раз!")
-    boost_note = " (×2 буст казино!)" if win_mult > 1 else ""
-    return with_back(f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет{boost_note}")
+    return with_back(f"🎡 **Рулетка**\n\n🎉 Выпало x{multiplier}!\n💰 Выигрыш: **+{winnings}** монет")
 
 
 def cmd_dice(chat_id, user_id, bet, guess):
@@ -612,12 +602,10 @@ def cmd_dice(chat_id, user_id, bet, guess):
     check_achievements(chat_id, user_id)
 
     if dice == guess:
-        win_mult = _casino_win_mult(chat_id, user_id)
-        winnings = int(bet * CASINO["dice_multiplier"] * win_mult)
+        winnings = int(bet * CASINO["dice_multiplier"])
         add_balance(chat_id, user_id, winnings)
-        boost_note = " (×2 буст казино!)" if win_mult > 1 else ""
         return with_back(
-            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']}){boost_note}")
+            f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n✅ Твоя догадка: **{guess}**\n🎉 УГАДАЛ! Выигрыш: **+{winnings}** монет (x{CASINO['dice_multiplier']})")
     else:
         return with_back(
             f"🎲 **Кости**\n\n🎲 Выпало: **{dice}**\n❌ Твоя догадка: **{guess}**\n💸 Проигрыш: **-{bet}** монет")
@@ -697,6 +685,8 @@ def cmd_pets_collect(chat_id, user_id):
 def cmd_boosts(chat_id, user_id):
     user = get_user(chat_id, user_id)
     active_boosts = get_user_boosts(chat_id, user_id)
+    # старые записи о снятых бустах (например, casino_x2) не показываем
+    active_boosts = {bid: end for bid, end in active_boosts.items() if bid in BOOSTS}
 
     text = f"""⚡ **Бусты**
 💰 Баланс: **{user['balance']}** монет
@@ -879,7 +869,7 @@ def cmd_help(chat_id, user_id):
 • 🐾 Питомцы: пассивный доход, корми их — они растут в уровне и приносят больше монет!
 • 🏅 Бонус ранга: начисляется каждый день автоматически
 • 🔥 Серия входов: бонусы до 10000 монет
-• ⚡ Бусты: временные улучшения (работа ×2, сообщения ×2, питомцы ×2, без лимита, казино ×2)
+• ⚡ Бусты: временные улучшения (работа ×2, сообщения ×2, питомцы ×2, без лимита)
 • 🏆 Магазин рангов: купи ранг за монеты!
 
 🎮 **Команды:**
@@ -1579,11 +1569,9 @@ def cmd_slots(chat_id, user_id, bet):
     line = " | ".join(reels)
     if reels[0] == reels[1] == reels[2]:
         mult = payouts.get(reels[0], 3)
-        win_mult = _casino_win_mult(chat_id, user_id)
-        win = int(bet * mult * win_mult)
+        win = int(bet * mult)
         add_balance(chat_id, user_id, win)
-        boost_note = " + ×2 буст казино!" if win_mult > 1 else ""
-        return with_back(f"🎰 **Слоты**\n\n{line}\n\n🎉 Три в ряд! Выигрыш: **+{win}** монет (x{mult}){boost_note}")
+        return with_back(f"🎰 **Слоты**\n\n{line}\n\n🎉 Три в ряд! Выигрыш: **+{win}** монет (x{mult})")
     if reels[0] == reels[1] or reels[1] == reels[2] or reels[0] == reels[2]:
         add_balance(chat_id, user_id, bet)
         return with_back(f"🎰 **Слоты**\n\n{line}\n\n😐 Два одинаковых — ставка возвращена.")

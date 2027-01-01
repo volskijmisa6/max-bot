@@ -94,13 +94,12 @@ PET_LEVELS = {
     "income_bonus": 0.15,   # +15% дохода за каждый уровень выше 1-го
 }
 
-# Бусты (обновлённая линейка: дольше и с новым эффектом ×2 в казино)
+# Бусты (обновлённая линейка: дольше; буст ×2 в казино убран)
 BOOSTS = {
     "work_x2":    {"name": "💼 x2 Работа",           "price": 250, "duration_hours": 2, "effect": "work_multiplier", "value": 2.0},
     "msg_x2":     {"name": "💬 x2 Сообщения",        "price": 200, "duration_hours": 2, "effect": "message_multiplier", "value": 2.0},
     "pet_x2":     {"name": "🐾 x2 Питомцы",          "price": 350, "duration_hours": 4, "effect": "pet_multiplier", "value": 2.0},
     "no_limit":   {"name": "∞ Без лимита сообщений", "price": 300, "duration_hours": 4, "effect": "no_message_limit", "value": True},
-    "casino_x2":  {"name": "🎰 x2 Казино",           "price": 300, "duration_hours": 2, "effect": "casino_multiplier", "value": 2.0},
 }
 
 # Ежедневные квесты
