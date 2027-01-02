@@ -57,6 +57,25 @@ if not MAX_API_TOKEN:
 recent_requests = {}
 REQUEST_TIMEOUT = 2  # Игнорировать дубли в течение 2 секунд
 
+# 🔎 Диагностика удаления сообщений замьюченных (видна в /health?debug=1)
+_diag = {
+    "fast_hits": 0,        # вебхук: is_muted_fast сработал (быстрый путь)
+    "enqueued": 0,         # сколько сообщений поставлено в очередь удаления
+    "deleted_ok": 0,       # успешных api_delete
+    "deleted_fail": 0,     # неуспешных api_delete
+    "spam_branch": 0,      # _process_update: antispam.check вернул нарушение/мут
+    "last_fast": [],       # последние срабатывания быстрого пути
+    "last_delete": [],     # последние попытки api_delete
+}
+
+
+def _diag_add(key, value, limit=15):
+    lst = _diag.get(key)
+    if isinstance(lst, list):
+        lst.append(value)
+        if len(lst) > limit:
+            del lst[:-limit]
+
 app = Flask(__name__)
 logger.info("[INIT] Инициализация БД...")
 init_db()
@@ -154,6 +173,8 @@ def api_send(chat_id, text, user_id=None, buttons=None, callback_id=None, reply_
 def api_delete(chat_id, message_id, timeout=3):
     if not message_id: return False
     if chat_id is not None and _is_channel_chat(chat_id):
+        _diag_add("last_delete", (time.time(), str(chat_id), str(message_id), False, "channel-block"))
+        _diag["deleted_fail"] += 1
         return False
     api_url = "https://platform-api2.max.ru/messages"
     params = {"message_id": str(message_id)}
@@ -161,11 +182,23 @@ def api_delete(chat_id, message_id, timeout=3):
     try:
         response = _api_session().delete(api_url, params=params, headers=headers, timeout=timeout)
         if response.status_code == 200:
-            return response.json().get("success") is True
+            ok = response.json().get("success") is True
+            if ok:
+                _diag["deleted_ok"] += 1
+            else:
+                _diag["deleted_fail"] += 1
+            _diag_add("last_delete", (time.time(), str(chat_id), str(message_id), ok,
+                                      f"200 {response.text[:80]}"))
+            return ok
         logger.warning(f"[API DELETE] {message_id}: статус {response.status_code} {response.text[:150]}")
+        _diag["deleted_fail"] += 1
+        _diag_add("last_delete", (time.time(), str(chat_id), str(message_id), False,
+                                  f"status {response.status_code} {response.text[:80]}"))
         return False
     except Exception as e:
         logger.error(f"[API DELETE] Ошибка: {e}")
+        _diag["deleted_fail"] += 1
+        _diag_add("last_delete", (time.time(), str(chat_id), str(message_id), False, f"exc {e}"))
         return False
 
 
@@ -230,6 +263,7 @@ def enqueue_delete(chat_id, message_id):
     пул воркеров автоматически расширяется (до DELETE_MAX_WORKERS)."""
     if not message_id:
         return
+    _diag["enqueued"] += 1
     _delete_queue.put((chat_id, message_id, 1))
     alive = _alive_delete_workers()
     if alive < DELETE_WORKERS:
@@ -425,8 +459,20 @@ APP_VERSION = "render-2027-01-01"
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"ok": True, "version": APP_VERSION,
-                    "delete_workers": _alive_delete_workers()})
+    info = {"ok": True, "version": APP_VERSION,
+            "delete_workers": _alive_delete_workers()}
+    if request.args.get("debug"):
+        try:
+            info["diag"] = {k: (list(v) if isinstance(v, list) else v) for k, v in _diag.items()}
+            info["chat_types"] = dict(_chat_type_cache)
+            info["channels"] = sorted(_CHANNEL_IDS)
+            chat_arg = request.args.get("chat")
+            user_arg = request.args.get("user")
+            if chat_arg and user_arg:
+                info["muted_fast"] = bool(antispam.is_muted_fast(chat_arg, user_arg))
+        except Exception as e:
+            info["diag_error"] = str(e)
+    return jsonify(info)
 
 
 @app.route("/webhook", methods=["POST"])
@@ -477,6 +523,8 @@ def webhook():
             chat_id = data.get("message", {}).get("recipient", {}).get("chat_id")
             if chat_id and antispam.is_muted_fast(chat_id, sender_id):
                 sender = data.get("message", {}).get("sender", {}) or {}
+                _diag["fast_hits"] += 1
+                _diag_add("last_fast", (time.time(), str(chat_id), str(sender_id), str(msg_mid)))
                 # Приоритет №1: ставим сообщение на удаление (воркеры очереди удаления)
                 enqueue_delete(chat_id, msg_mid)
                 # Учёт флуда и страйков (может ходить в БД) — в фоне
@@ -675,6 +723,9 @@ def _process_update(data):
                 spam = antispam.check(chat_id, user_id, text, sender=sender,
                                       attachments=body.get("attachments"))
                 if spam:
+                    _diag["spam_branch"] += 1
+                    _diag_add("last_spam", (time.time(), str(chat_id), str(user_id),
+                                            str(current_message_id), str(spam.get("reason"))))
                     if current_message_id:
                         fast_delete_now(chat_id, current_message_id)
                     if spam.get("kick"):
