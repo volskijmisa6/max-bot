@@ -466,10 +466,28 @@ def health():
             info["diag"] = {k: (list(v) if isinstance(v, list) else v) for k, v in _diag.items()}
             info["chat_types"] = dict(_chat_type_cache)
             info["channels"] = sorted(_CHANNEL_IDS)
+            info["qsize"] = _delete_queue.qsize()
+            info["unfinished"] = _delete_queue.unfinished_tasks
             chat_arg = request.args.get("chat")
             user_arg = request.args.get("user")
             if chat_arg and user_arg:
                 info["muted_fast"] = bool(antispam.is_muted_fast(chat_arg, user_arg))
+            if request.args.get("stacks"):
+                frames = sys._current_frames()
+                names = {t.ident: t.name for t in threading.enumerate()}
+                stacks = []
+                for tid, fr in frames.items():
+                    nm = names.get(tid, "?")
+                    if nm == "delete-worker":
+                        chain = []
+                        f = fr
+                        for _ in range(5):
+                            if f is None:
+                                break
+                            chain.append(f"{os.path.basename(f.f_code.co_filename)}:{f.f_lineno} {f.f_code.co_name}")
+                            f = f.f_back
+                        stacks.append(chain)
+                info["delete_worker_stacks"] = stacks
         except Exception as e:
             info["diag_error"] = str(e)
     return jsonify(info)
