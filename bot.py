@@ -217,7 +217,13 @@ _delete_workers_started = 0
 
 def _delete_worker():
     while True:
-        chat_id, message_id, attempt = _delete_queue.get()
+        # get с таймаутом: если пробуждение по notify() потерялось (в проде на Python 3.15
+        # видели: элемент в очереди, а все воркеры спят в Condition.wait), воркер сам
+        # проснётся через секунду и заберёт элемент.
+        try:
+            chat_id, message_id, attempt = _delete_queue.get(timeout=1.0)
+        except queue.Empty:
+            continue
         try:
             if not api_delete(chat_id, message_id) and attempt < DELETE_MAX_ATTEMPTS:
                 timer = threading.Timer(
