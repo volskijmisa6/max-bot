@@ -200,14 +200,22 @@ def _delete_worker():
             _delete_queue.task_done()
 
 
+def _alive_delete_workers():
+    """Сколько воркеров удаления реально живо в этом процессе прямо сейчас."""
+    return sum(1 for t in threading.enumerate()
+               if t.name == "delete-worker" and t.is_alive())
+
+
 def _start_delete_workers(count):
     global _delete_workers_started
     with _delete_workers_lock:
+        alive = _alive_delete_workers()
         for _ in range(count):
-            if _delete_workers_started >= DELETE_MAX_WORKERS:
+            if alive >= DELETE_MAX_WORKERS:
                 break
             threading.Thread(target=_delete_worker, daemon=True, name="delete-worker").start()
             _delete_workers_started += 1
+            alive += 1
 
 
 _start_delete_workers(DELETE_WORKERS)
@@ -215,14 +223,21 @@ _start_delete_workers(DELETE_WORKERS)
 
 def enqueue_delete(chat_id, message_id):
     """Поставить сообщение на немедленное удаление (не блокирует вызывающий поток).
-    Если очередь растёт — пул воркеров автоматически расширяется (до DELETE_MAX_WORKERS)."""
+    Перед постановкой проверяем, что воркеры удаления живы в ЭТОМ процессе: потоки,
+    запущенные при импорте модуля, могут не пережить fork при старте сервера — тогда
+    очередь молча копилась бы, и сообщения замьюченных не удалялись бы. Если воркеров
+    не хватает — поднимаем их здесь же (из потока вебхука). Если очередь растёт —
+    пул воркеров автоматически расширяется (до DELETE_MAX_WORKERS)."""
     if not message_id:
         return
     _delete_queue.put((chat_id, message_id, 1))
+    alive = _alive_delete_workers()
+    if alive < DELETE_WORKERS:
+        _start_delete_workers(DELETE_WORKERS - alive)
+        return
     pending = _delete_queue.qsize()
-    if pending > _delete_workers_started and _delete_workers_started < DELETE_MAX_WORKERS:
-        _start_delete_workers(min(DELETE_MAX_WORKERS - _delete_workers_started,
-                                  pending - _delete_workers_started))
+    if pending > alive and alive < DELETE_MAX_WORKERS:
+        _start_delete_workers(min(DELETE_MAX_WORKERS - alive, pending - alive))
 
 
 def fast_delete_now(chat_id, message_id):
@@ -410,7 +425,8 @@ APP_VERSION = "render-2027-01-01"
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"ok": True, "version": APP_VERSION})
+    return jsonify({"ok": True, "version": APP_VERSION,
+                    "delete_workers": _alive_delete_workers()})
 
 
 @app.route("/webhook", methods=["POST"])
