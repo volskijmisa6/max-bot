@@ -25,7 +25,8 @@ from handlers import (cmd_start, cmd_help, cmd_profile, cmd_mute, cmd_unmute,
                       on_channel_subscribe, on_channel_unsubscribe,
                       cmd_warn, cmd_warns, cmd_unwarn, cmd_delete_message, cmd_pin, cmd_unpin,
                       cmd_clean_user, cmd_stopword_add, cmd_stopword_remove, cmd_stopwords_list,
-                      cmd_journal, cmd_give_coins, cmd_set_title, cmd_my_rank, mod_check)
+                      cmd_journal, cmd_give_coins, cmd_set_title, cmd_my_rank, mod_check,
+                      get_user_name)
 from database import (init_db, get_user, get_bot_owner, set_bot_owner, is_bot_owner,
                       add_balance, set_rank, set_mute, save_recent_message,
                       buy_pet,
@@ -621,7 +622,23 @@ def _process_update(data):
                         api_send(chat_id, reply, callback_id=callback_id)
             return
 
-        if update_type in ["message_created", "bot_started"]:
+        if update_type == "bot_started":
+            # MAX присылает bot_started БЕЗ объекта message: chat_id и user лежат на верхнем уровне
+            chat_id = data.get("chat_id") or (data.get("chat") or {}).get("chat_id")
+            user = data.get("user") or {}
+            user_id = user.get("user_id")
+            username = user.get("name") or user.get("username") or "Пользователь"
+            if chat_id and user_id:
+                reply = cmd_start(chat_id, user_id, username)
+                touch_last_seen(chat_id, user_id)
+                if reply:
+                    if isinstance(reply, dict):
+                        api_send(chat_id, reply["text"], buttons=reply.get("buttons"))
+                    else:
+                        api_send(chat_id, reply)
+            return
+
+        if update_type == "message_created":
             message = data.get("message", {})
             body = message.get("body", {})
             sender = message.get("sender", {})
